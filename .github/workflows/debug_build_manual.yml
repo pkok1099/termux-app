@@ -23,6 +23,11 @@ jobs:
   debug-build:
     name: Build debug APKs
     runs-on: ubuntu-latest
+    env:
+      # Single source of truth for the APK name, which app/build.gradle derives from
+      # TERMUX_PACKAGE_VARIANT (see the outputFileName logic). Setting it explicitly keeps the
+      # validation step in sync with the build instead of hardcoding the variant in two places.
+      TERMUX_PACKAGE_VARIANT: apt-android-7
     steps:
       - name: Clone repository
         uses: actions/checkout@v6
@@ -36,6 +41,7 @@ jobs:
       - name: Verify debug signing key is present
         shell: bash {0}
         run: |
+          set -euo pipefail
           if ! test -f app/testkey_untrusted.jks; then
             echo "ERROR: app/testkey_untrusted.jks is missing, the debug build cannot be signed."
             exit 1
@@ -48,8 +54,9 @@ jobs:
       - name: Validate APKs and generate checksums
         shell: bash {0}
         run: |
+          set -euo pipefail
           APK_DIR_PATH="./app/build/outputs/apk/debug"
-          APK_BASENAME_PREFIX="termux-app_apt-android-7-debug"
+          APK_BASENAME_PREFIX="termux-app_${TERMUX_PACKAGE_VARIANT}-debug"
 
           for abi in universal arm64-v8a armeabi-v7a x86_64 x86; do
             if ! test -f "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_$abi.apk"; then
@@ -74,4 +81,5 @@ jobs:
             app/build/outputs/apk/debug/*_sha256sums
             app/build/outputs/apk/debug/output-metadata.json
           if-no-files-found: error
+          overwrite: true
           retention-days: 14

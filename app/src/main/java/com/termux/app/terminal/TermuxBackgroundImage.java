@@ -2,13 +2,16 @@ package com.termux.app.terminal;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.drawable.BitmapDrawable;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
-import android.util.DisplayMetrics;
-import android.view.Gravity;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -21,6 +24,7 @@ import com.termux.terminal.TextStyle;
 import com.termux.view.TerminalView;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 
 /**
  * Applies an optional background image behind the terminal text.
@@ -34,8 +38,11 @@ import java.io.File;
  *   <li>The image is read from {@code ~/.termux/background.png}. Any format that
  *       {@link BitmapFactory} can decode works (png, jpg, webp, ...), the file name is just a
  *       convention, exactly like {@code font.ttf} and {@code colors.properties}.</li>
- *   <li>The image is center-cropped (cover semantics) to the terminal view size and is already
- *       down-sampled while decoding, so large wallpapers don't blow up the heap.</li>
+ *   <li>It is drawn center cropped ("cover") straight from the decoded bitmap in
+ *       {@link Drawable#draw(Canvas)}, so the aspect ratio stays correct when the view is resized
+ *       (rotation, split screen, soft keyboard) without re-applying anything.</li>
+ *   <li>The decode is bounded by {@link #MAX_DECODED_PIXELS}, so a very large wallpaper cannot
+ *       exhaust the heap.</li>
  *   <li>A translucent layer of the terminal background color is painted over the image so that
  *       text stays readable. Its opacity can be tuned with the {@code background-image-dim} key in
  *       {@code termux.properties}: {@code 0.0} shows the image as is, {@code 1.0} hides it
@@ -43,6 +50,9 @@ import java.io.File;
  *   <li>When the file does not exist the view background is left unset, which is precisely the
  *       upstream behaviour, so users who don't use this feature see no change at all.</li>
  * </ul>
+ *
+ * Bitmaps are never {@link Bitmap#recycle()d} explicitly: the previous background drawable may
+ * still reference the old bitmap when a new one is applied, so recycling is left to the GC.
  */
 public final class TermuxBackgroundImage {
 
@@ -57,17 +67,16 @@ public final class TermuxBackgroundImage {
     /** Default dim, keeping the image visible while terminal text stays readable. */
     public static final float DEFAULT_DIM = 0.55f;
 
-    /** Upper bound for the decoded bitmap, to keep memory usage sane on low end devices. */
-    private static final int MAX_DECODED_PIXELS = 4_000_000;
+    /** Upper bound for the decoded bitmap, to keep peak memory usage sane on low end devices. */
+    private static final int MAX_DECODED_PIXELS = 8_000_000;
 
-    /** Bitmap cache, only one background image is needed at a time. */
+    /** Decoded bitmap cache, only one background image is needed at a time. */
     @Nullable private static Bitmap mCachedBitmap;
     @Nullable private static String mCachedPath;
     private static long mCachedLastModified;
-    private static int mCachedWidth;
-    private static int mCachedHeight;
 
-    /** Signature of the last background that was applied, so unchanged backgrounds are not re-applied. */
+    /** The view the current background is installed on, and the signature of what was installed. */
+    @Nullable private static WeakReference<TerminalView> mAppliedView;
     @Nullable private static String mAppliedSignature;
 
     private TermuxBackgroundImage() {
@@ -95,38 +104,35 @@ public final class TermuxBackgroundImage {
 
         File imageFile = getBackgroundImageFile();
         if (!imageFile.isFile() || imageFile.length() == 0) {
-            // No background image configured, restore the plain upstream look.
-            if (mAppliedSignature != null) {
+            // No background image configured, restore the plain upstream look and let the decoded
+            // bitmap be garbage collected instead of keeping it in the static cache.
+            mCachedBitmap = null;
+            mCachedPath = null;
+            mCachedLastModified = 0;
+            if (isAppliedTo(terminalView)) {
+                mAppliedView = null;
                 mAppliedSignature = null;
-                recycleCachedBitmap();
                 terminalView.setBackground(null);
             }
             return;
         }
 
-        int width = terminalView.getWidth();
-        int height = terminalView.getHeight();
-        if (width <= 0 || height <= 0) {
-            // View not laid out yet, fall back to the screen size so that the decode cache is not
-            // populated with bogus dimensions.
-            DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
-            width = metrics.widthPixels;
-            height = metrics.heightPixels;
-        }
-        if (width <= 0 || height <= 0) return;
-
-        float dim = getDim(activity);
+        int dimAlpha = Math.round(getDim(activity) * 255f);
         // The terminal background color is part of the signature too, since it is used as the dim
         // overlay color, so a colors.properties change must rebuild the drawable as well.
         int backgroundColor = getTerminalBackgroundColor(activity);
         String signature = imageFile.getPath() + ':' + imageFile.lastModified() + ':' + imageFile.length()
-            + ':' + width + 'x' + height + ':' + dim + ':' + backgroundColor;
-        if (signature.equals(mAppliedSignature)) return;
+            + ':' + dimAlpha + ':' + backgroundColor;
 
-        Bitmap bitmap = decodeCoverBitmap(imageFile, width, height);
+        // The signature is tied to the view instance, so that a recreated activity (new view) gets
+        // the background applied again even when nothing else changed.
+        if (isAppliedTo(terminalView) && signature.equals(mAppliedSignature)) return;
+
+        Bitmap bitmap = decodeBitmap(imageFile);
         if (bitmap == null) {
             Logger.logWarn(LOG_TAG, "Failed to decode background image at \"" + imageFile.getAbsolutePath() + "\"");
-            if (mAppliedSignature != null) {
+            if (isAppliedTo(terminalView)) {
+                mAppliedView = null;
                 mAppliedSignature = null;
                 terminalView.setBackground(null);
             }
@@ -134,11 +140,18 @@ public final class TermuxBackgroundImage {
         }
 
         try {
-            terminalView.setBackground(createBackgroundDrawable(activity, bitmap, backgroundColor, dim));
+            terminalView.setBackground(createBackgroundDrawable(bitmap, backgroundColor, dimAlpha));
+            mAppliedView = new WeakReference<>(terminalView);
             mAppliedSignature = signature;
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to apply background image", e);
+        } catch (OutOfMemoryError e) {
+            Logger.logError(LOG_TAG, "Out of memory while applying background image, ignoring it");
         }
+    }
+
+    private static boolean isAppliedTo(@NonNull TerminalView terminalView) {
+        return mAppliedView != null && mAppliedView.get() == terminalView;
     }
 
     /**
@@ -146,18 +159,9 @@ public final class TermuxBackgroundImage {
      * background color on top.
      */
     @NonNull
-    private static Drawable createBackgroundDrawable(@NonNull TermuxActivity activity, @NonNull Bitmap bitmap,
-                                                     int backgroundColor, float dim) {
-        BitmapDrawable imageDrawable = new BitmapDrawable(activity.getResources(), bitmap);
-        // The bitmap has already been center cropped to the view aspect ratio, so filling the
-        // bounds keeps the aspect ratio intact.
-        imageDrawable.setGravity(Gravity.FILL);
-        imageDrawable.setFilterBitmap(true);
-
-        ColorDrawable overlayDrawable = new ColorDrawable(
-            withAlpha(backgroundColor, Math.round(Math.max(0f, Math.min(1f, dim)) * 255f)));
-
-        return new LayerDrawable(new Drawable[]{imageDrawable, overlayDrawable});
+    private static Drawable createBackgroundDrawable(@NonNull Bitmap bitmap, int backgroundColor, int dimAlpha) {
+        ColorDrawable overlayDrawable = new ColorDrawable(withAlpha(backgroundColor, dimAlpha));
+        return new LayerDrawable(new Drawable[]{new BitmapCenterCropDrawable(bitmap), overlayDrawable});
     }
 
     /** Get the current terminal background color, used as the dim overlay color. */
@@ -176,10 +180,14 @@ public final class TermuxBackgroundImage {
 
     /**
      * Read the {@code background-image-dim} value from {@code termux.properties}, clamped to 0..1.
+     *
+     * Note that {@code cached} must be {@code false}: the in-memory properties cache only holds the
+     * keys whitelisted in {@code TermuxPropertyConstants}, so an unregistered key would always read
+     * as {@code null} from the cache and the option would silently have no effect.
      */
     private static float getDim(@NonNull TermuxActivity activity) {
         try {
-            String value = activity.getProperties().getPropertyValue(KEY_BACKGROUND_IMAGE_DIM, null, true);
+            String value = activity.getProperties().getPropertyValue(KEY_BACKGROUND_IMAGE_DIM, null, false);
             if (value == null || value.trim().isEmpty()) return DEFAULT_DIM;
             float dim = Float.parseFloat(value.trim());
             if (Float.isNaN(dim)) return DEFAULT_DIM;
@@ -190,20 +198,18 @@ public final class TermuxBackgroundImage {
     }
 
     /**
-     * Decode the image, center cropped to the requested aspect ratio and scaled down to a sane size.
+     * Decode the image, bounded by {@link #MAX_DECODED_PIXELS}.
      *
-     * @return Returns the {@link Bitmap} to draw, or {@code null} if the file could not be decoded.
-     *         The returned bitmap is owned by this class and must not be recycled by the caller.
+     * @return Returns the cached {@link Bitmap}, a freshly decoded one, or {@code null} if the file
+     *         could not be decoded. The bitmap is owned by this class and must not be recycled.
      */
     @Nullable
-    private static Bitmap decodeCoverBitmap(@NonNull File imageFile, int width, int height) {
+    private static Bitmap decodeBitmap(@NonNull File imageFile) {
         long lastModified = imageFile.lastModified();
-        if (mCachedBitmap != null && imageFile.getPath().equals(mCachedPath)
-            && lastModified == mCachedLastModified && width == mCachedWidth && height == mCachedHeight) {
+        if (mCachedBitmap != null && !mCachedBitmap.isRecycled()
+            && imageFile.getPath().equals(mCachedPath) && lastModified == mCachedLastModified) {
             return mCachedBitmap;
         }
-
-        recycleCachedBitmap();
 
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -212,86 +218,97 @@ public final class TermuxBackgroundImage {
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
 
             BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, width, height);
+            options.inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight);
             options.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            Bitmap decoded = BitmapFactory.decodeFile(imageFile.getPath(), options);
-            if (decoded == null) return null;
+            Bitmap bitmap = BitmapFactory.decodeFile(imageFile.getPath(), options);
+            if (bitmap == null) return null;
 
-            Bitmap result = centerCropAndScale(decoded, width, height);
-            if (result != decoded) decoded.recycle();
-
-            mCachedBitmap = result;
+            mCachedBitmap = bitmap;
             mCachedPath = imageFile.getPath();
             mCachedLastModified = lastModified;
-            mCachedWidth = width;
-            mCachedHeight = height;
-            return result;
+            return bitmap;
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "Failed to decode background image", e);
             return null;
         } catch (OutOfMemoryError e) {
             Logger.logError(LOG_TAG, "Out of memory while decoding background image, ignoring it");
-            recycleCachedBitmap();
+            mCachedBitmap = null;
+            mCachedPath = null;
+            mCachedLastModified = 0;
             return null;
         }
     }
 
-    /** Crop the source to the target aspect ratio (cover) and scale it down if it is too large. */
-    @NonNull
-    private static Bitmap centerCropAndScale(@NonNull Bitmap source, int width, int height) {
-        int sourceWidth = source.getWidth();
-        int sourceHeight = source.getHeight();
-        float targetAspect = (float) width / (float) height;
-        float sourceAspect = (float) sourceWidth / (float) sourceHeight;
-
-        int cropWidth;
-        int cropHeight;
-        if (sourceAspect > targetAspect) {
-            cropHeight = sourceHeight;
-            cropWidth = Math.max(1, Math.round(cropHeight * targetAspect));
-        } else {
-            cropWidth = sourceWidth;
-            cropHeight = Math.max(1, Math.round(cropWidth / targetAspect));
-        }
-
-        Bitmap cropped = (cropWidth == sourceWidth && cropHeight == sourceHeight)
-            ? source
-            : Bitmap.createBitmap(source, (sourceWidth - cropWidth) / 2, (sourceHeight - cropHeight) / 2, cropWidth, cropHeight);
-
-        long pixels = (long) cropped.getWidth() * (long) cropped.getHeight();
-        float scale = 1f;
-        if (pixels > MAX_DECODED_PIXELS) {
-            scale = (float) Math.sqrt((double) MAX_DECODED_PIXELS / (double) pixels);
-        }
-
-        if (scale >= 1f) return cropped;
-
-        int scaledWidth = Math.max(1, Math.round(cropped.getWidth() * scale));
-        int scaledHeight = Math.max(1, Math.round(cropped.getHeight() * scale));
-        Bitmap scaled = Bitmap.createScaledBitmap(cropped, scaledWidth, scaledHeight, true);
-        if (scaled != cropped) cropped.recycle();
-        return scaled;
-    }
-
-    /** Calculate a power of two {@code inSampleSize} that keeps the decoded image at least as big as the view. */
-    private static int calculateInSampleSize(int inWidth, int inHeight, int reqWidth, int reqHeight) {
+    /**
+     * Calculate a power of two {@code inSampleSize} that keeps the decoded image within
+     * {@link #MAX_DECODED_PIXELS}. This is applied before cropping, otherwise a huge wallpaper
+     * would already have been decoded at full size and could exhaust the heap.
+     */
+    private static int calculateInSampleSize(int inWidth, int inHeight) {
         int inSampleSize = 1;
-        if (reqWidth <= 0 || reqHeight <= 0) return inSampleSize;
-        while ((inWidth / (inSampleSize * 2)) >= reqWidth && (inHeight / (inSampleSize * 2)) >= reqHeight) {
+        while ((inWidth / inSampleSize) * (long) (inHeight / inSampleSize) > MAX_DECODED_PIXELS) {
             inSampleSize *= 2;
+            // Guard against pathological aspect ratios that would never fall below the budget.
+            if (inWidth / inSampleSize == 0 || inHeight / inSampleSize == 0) break;
         }
         return inSampleSize;
     }
 
-    private static void recycleCachedBitmap() {
-        if (mCachedBitmap != null) {
-            if (!mCachedBitmap.isRecycled()) mCachedBitmap.recycle();
-            mCachedBitmap = null;
+    /**
+     * Draws a bitmap filling its bounds without distorting it: the source rectangle is cropped to
+     * the bounds aspect ratio at draw time, so resizing the view never needs a re-apply.
+     */
+    private static final class BitmapCenterCropDrawable extends Drawable {
+
+        private final Paint mPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final Bitmap mBitmap;
+        private final Rect mSourceRect = new Rect();
+        private final RectF mDestinationRect = new RectF();
+
+        BitmapCenterCropDrawable(@NonNull Bitmap bitmap) {
+            mBitmap = bitmap;
         }
-        mCachedPath = null;
-        mCachedLastModified = 0;
-        mCachedWidth = 0;
-        mCachedHeight = 0;
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            Rect bounds = getBounds();
+            if (bounds.width() <= 0 || bounds.height() <= 0 || mBitmap.isRecycled()) return;
+
+            int sourceWidth = mBitmap.getWidth();
+            int sourceHeight = mBitmap.getHeight();
+            float targetAspectRatio = (float) bounds.width() / (float) bounds.height();
+            float sourceAspectRatio = (float) sourceWidth / (float) sourceHeight;
+
+            if (sourceAspectRatio > targetAspectRatio) {
+                int cropWidth = Math.max(1, Math.round(sourceHeight * targetAspectRatio));
+                int left = (sourceWidth - cropWidth) / 2;
+                mSourceRect.set(left, 0, left + cropWidth, sourceHeight);
+            } else {
+                int cropHeight = Math.max(1, Math.round(sourceWidth / targetAspectRatio));
+                int top = (sourceHeight - cropHeight) / 2;
+                mSourceRect.set(0, top, sourceWidth, top + cropHeight);
+            }
+
+            mDestinationRect.set(bounds);
+            canvas.drawBitmap(mBitmap, mSourceRect, mDestinationRect, mPaint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            mPaint.setAlpha(alpha);
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(@Nullable ColorFilter colorFilter) {
+            mPaint.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
     }
 
 }
