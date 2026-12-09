@@ -1,4 +1,6 @@
 apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 apply plugin: 'maven-publish'
 
 android {
@@ -8,6 +10,15 @@ android {
     dependencies {
         implementation "androidx.annotation:annotation:1.9.0"
         api project(":terminal-emulator")
+
+        implementation platform("androidx.compose:compose-bom:${rootProject.ext.composeBomVersion}")
+        implementation "androidx.compose.ui:ui"
+        implementation "androidx.compose.material3:material3"
+        implementation "androidx.compose.ui:ui-tooling"
+    }
+
+    sourceSets {
+        main.java.srcDirs += 'src/main/kotlin'
     }
 
     defaultConfig {
@@ -26,6 +37,10 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    buildFeatures {
+        compose true
     }
 
     publishing {
@@ -61,3 +76,9 @@ afterEvaluate {
     }
 }
 
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
+    }
+}

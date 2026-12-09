@@ -15,6 +15,19 @@
         android:textAppearance="?android:attr/textAppearanceLarge"
         android:textColor="?android:attr/textColorPrimary" />
 
-    <include android:id="@android:id/summary" layout="@layout/markdown_adapter_node_default" />
+    <TextView android:id="@android:id/summary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="16dip"
+        android:layout_marginRight="16dip"
+        android:breakStrategy="simple"
+        android:hyphenationFrequency="none"
+        android:lineSpacingExtra="2dip"
+        android:paddingTop="8dip"
+        android:paddingBottom="8dip"
+        android:textAppearance="?android:attr/textAppearanceMedium"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textColorLink="?android:attr/textColorLink"
+        android:textSize="12sp" />
 
 </LinearLayout>

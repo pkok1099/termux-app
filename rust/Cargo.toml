@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/termux-bootstrap",
+    "crates/termux",
+    "crates/local-socket",
+]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "z"
+strip = "symbols"

@@ -1,10 +1,17 @@
 buildscript {
+    ext {
+        kotlinVersion = "2.3.21"
+        composeBomVersion = "2025.11.00"
+    }
+
     repositories {
         mavenCentral()
         google()
     }
     dependencies {
         classpath "com.android.tools.build:gradle:8.13.2"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion"
+        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlinVersion"
     }
 }
 
@@ -14,4 +21,11 @@ allprojects {
         mavenCentral()
         maven { url "https://jitpack.io" }
     }
+}
+
+tasks.register("buildRustNative", Exec) {
+    description "Builds the Rust native libraries for all supported ABIs with the NDK"
+    group "build"
+    workingDir "rust"
+    commandLine "bash", "build.sh"
 }

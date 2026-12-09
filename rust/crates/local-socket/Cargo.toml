@@ -1,0 +1,12 @@
+[package]
+name = "local-socket"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "local_socket"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21.1"

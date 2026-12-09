@@ -1,4 +1,6 @@
 apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 apply plugin: 'maven-publish'
 
 android {
@@ -29,6 +31,18 @@ android {
         implementation project(":terminal-view")
 
         implementation "com.termux:termux-am-library:v2.0.0"
+
+        implementation platform("androidx.compose:compose-bom:${rootProject.ext.composeBomVersion}")
+        implementation "androidx.compose.ui:ui"
+        implementation "androidx.compose.material3:material3"
+        implementation "androidx.compose.ui:ui-tooling"
+        implementation "androidx.compose.foundation:foundation"
+        implementation "androidx.activity:activity-compose:1.8.2"
+    }
+
+    sourceSets {
+        main.java.srcDirs += 'src/main/kotlin'
+        androidTest.java.srcDirs += 'src/androidTest/kotlin'
     }
 
     defaultConfig {
@@ -64,6 +78,10 @@ android {
         }
     }
 
+    buildFeatures {
+        compose true
+    }
+
     publishing {
         multipleVariants {
             withSourcesJar()
@@ -96,5 +114,11 @@ afterEvaluate {
                 artifact(sourceJar)
             }
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
     }
 }
