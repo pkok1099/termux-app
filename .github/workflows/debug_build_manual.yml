@@ -1,0 +1,77 @@
+name: Debug build (manual)
+
+# Manual, on-demand debug build.
+#
+# The `debug` build type is already signed with the untrusted test key bundled in
+# app/testkey_untrusted.jks (see the `signingConfigs.debug` block in app/build.gradle), so this
+# workflow needs no repository secrets. Nothing is published anywhere either: the APKs are only
+# attached to the workflow run as artifacts and expire with them.
+#
+# Trigger it from "Actions" -> "Debug build (manual)" -> "Run workflow", or from a shell with:
+#   gh workflow run debug_build_manual.yml
+#
+# The Android SDK and the NDK pinned in gradle.properties are provisioned by the Android Gradle
+# Plugin on the runner, so no extra setup step is required.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug-build:
+    name: Build debug APKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v6
+
+      - name: Setup java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Verify debug signing key is present
+        shell: bash {0}
+        run: |
+          if ! test -f app/testkey_untrusted.jks; then
+            echo "ERROR: app/testkey_untrusted.jks is missing, the debug build cannot be signed."
+            exit 1
+          fi
+
+      - name: Build debug APKs
+        shell: bash {0}
+        run: ./gradlew assembleDebug
+
+      - name: Validate APKs and generate checksums
+        shell: bash {0}
+        run: |
+          APK_DIR_PATH="./app/build/outputs/apk/debug"
+          APK_BASENAME_PREFIX="termux-app_apt-android-7-debug"
+
+          for abi in universal arm64-v8a armeabi-v7a x86_64 x86; do
+            if ! test -f "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_$abi.apk"; then
+              echo "ERROR: Failed to find built APK at '$APK_DIR_PATH/${APK_BASENAME_PREFIX}_$abi.apk'."
+              echo "Files found:"
+              ls "$APK_DIR_PATH"
+              exit 1
+            fi
+          done
+
+          (cd "$APK_DIR_PATH" && sha256sum ${APK_BASENAME_PREFIX}_universal.apk ${APK_BASENAME_PREFIX}_arm64-v8a.apk \
+            ${APK_BASENAME_PREFIX}_armeabi-v7a.apk ${APK_BASENAME_PREFIX}_x86_64.apk ${APK_BASENAME_PREFIX}_x86.apk \
+            > "${APK_BASENAME_PREFIX}_sha256sums")
+          cat "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_sha256sums"
+
+      - name: Upload debug APKs
+        uses: actions/upload-artifact@v6
+        with:
+          name: termux-app-debug-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/debug/*_sha256sums
+            app/build/outputs/apk/debug/output-metadata.json
+          if-no-files-found: error
+          retention-days: 14
