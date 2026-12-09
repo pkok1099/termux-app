@@ -257,6 +257,11 @@ public final class TermuxBackgroundImage {
     /**
      * Draws a bitmap filling its bounds without distorting it: the source rectangle is cropped to
      * the bounds aspect ratio at draw time, so resizing the view never needs a re-apply.
+     *
+     * The reference geometry used to pick the cropped source region is only reset when the bounds
+     * WIDTH changes and otherwise only grows. A purely height based re-crop would shift the visible
+     * part of the image up and down whenever the view height changes for reasons unrelated to the
+     * wallpaper, most visibly when the soft keyboard opens or closes.
      */
     private static final class BitmapCenterCropDrawable extends Drawable {
 
@@ -265,6 +270,10 @@ public final class TermuxBackgroundImage {
         private final Rect mSourceRect = new Rect();
         private final RectF mDestinationRect = new RectF();
 
+        /** Geometry the crop is computed against, kept stable across height-only changes. */
+        private int mReferenceWidth;
+        private int mReferenceHeight;
+
         BitmapCenterCropDrawable(@NonNull Bitmap bitmap) {
             mBitmap = bitmap;
         }
@@ -272,11 +281,18 @@ public final class TermuxBackgroundImage {
         @Override
         public void draw(@NonNull Canvas canvas) {
             Rect bounds = getBounds();
-            if (bounds.width() <= 0 || bounds.height() <= 0 || mBitmap.isRecycled()) return;
+            int width = bounds.width();
+            int height = bounds.height();
+            if (width <= 0 || height <= 0 || mBitmap.isRecycled()) return;
+
+            if (width != mReferenceWidth || height > mReferenceHeight) {
+                mReferenceWidth = width;
+                mReferenceHeight = height;
+            }
 
             int sourceWidth = mBitmap.getWidth();
             int sourceHeight = mBitmap.getHeight();
-            float targetAspectRatio = (float) bounds.width() / (float) bounds.height();
+            float targetAspectRatio = (float) mReferenceWidth / (float) mReferenceHeight;
             float sourceAspectRatio = (float) sourceWidth / (float) sourceHeight;
 
             if (sourceAspectRatio > targetAspectRatio) {
@@ -289,9 +305,13 @@ public final class TermuxBackgroundImage {
                 mSourceRect.set(0, top, sourceWidth, top + cropHeight);
             }
 
-            mDestinationRect.set(bounds);
+            // Keep the reference aspect ratio and anchor the image at the top of the view, so a
+            // shorter view (soft keyboard) only reveals less of the image instead of moving it.
+            float destinationHeight = width / targetAspectRatio;
+            mDestinationRect.set(bounds.left, bounds.top, bounds.left + width, bounds.top + destinationHeight);
             canvas.drawBitmap(mBitmap, mSourceRect, mDestinationRect, mPaint);
         }
+
 
         @Override
         public void setAlpha(int alpha) {
