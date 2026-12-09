@@ -87,6 +87,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // the first time bell key is pressed and play() is called, since sound may not be loaded
         // quickly enough before the call to play(). https://stackoverflow.com/questions/35435625
         loadBellSoundPool();
+
+        // Re-apply the terminal background, since the background image may have been added,
+        // replaced or removed while the app was in the background.
+        updateBackgroundColor();
     }
 
     /**
@@ -523,6 +527,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (session != null && session.getEmulator() != null) {
             mActivity.getWindow().getDecorView().setBackgroundColor(session.getEmulator().mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
         }
+
+        // Apply the optional terminal background image, if one is configured. This is the only
+        // hook of the background image feature, see TermuxBackgroundImage for details.
+        TermuxBackgroundImage.apply(mActivity);
     }
 
 }
