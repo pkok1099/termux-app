@@ -127,6 +127,9 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
         preference.setOnPreferenceChangeListener((p, newValue) -> {
             StorageAccessLevel level = StorageAccessLevel.fromValue(Integer.parseInt(String.valueOf(newValue)));
             mManager.setLevel(level);
+            // setPersistent(false) plus returning false means the widget would keep showing the old
+            // value, so the selection looked impossible to change. Show the accepted value.
+            ((ListPreference) p).setValue(String.valueOf(level.getValue()));
             p.setSummary(levelDescription(level));
             return false; // the value is stored by the manager, not by the preference
         });
