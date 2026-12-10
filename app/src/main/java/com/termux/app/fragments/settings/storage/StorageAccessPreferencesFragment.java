@@ -44,6 +44,10 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
         setPreferenceScreen(screen);
 
         screen.addPreference(info(R.string.termux_storage_access_explanation));
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+            // The consent channel needs API 24+; below that the feature is permanently OFF.
+            screen.addPreference(info(R.string.termux_storage_access_api_too_low));
+        }
         screen.addPreference(levelPreference(context));
         screen.addPreference(info(R.string.termux_storage_access_strict_note));
         screen.addPreference(info(R.string.termux_storage_access_picker_note));

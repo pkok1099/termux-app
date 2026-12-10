@@ -199,6 +199,34 @@ public class StorageAccessGateTest {
             mOutside.getAbsolutePath(), mManager.getPending(PKG).getDocumentId());
     }
 
+    /** Regression: two binder threads for the same app must not post two notifications. */
+    @Test
+    public void concurrentRequestsPostOnlyOneNotification() throws Exception {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        final RecordingPresenter slowPresenter = new RecordingPresenter(true, mManager);
+        final StorageAccessGate gate = new StorageAccessGate(mManager, slowPresenter, mIdentity, mClock::get);
+
+        final java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        Runnable task = () -> {
+            try {
+                start.await();
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            gate.allowAccess(mOutside, StorageAccessOperation.READ);
+        };
+        Thread first = new Thread(task);
+        Thread second = new Thread(task);
+        first.start();
+        second.start();
+        start.countDown();
+        first.join(5_000);
+        second.join(5_000);
+
+        Assert.assertEquals("exactly one notification", 1, slowPresenter.requests.size());
+        Assert.assertNotNull("and one pending request", mManager.getPending(PKG));
+    }
+
     @Test
     public void documentIdPredicateRejectsTraversal() {
         Assert.assertFalse(StorageAccessGate.isValidDocumentId("../etc/passwd"));

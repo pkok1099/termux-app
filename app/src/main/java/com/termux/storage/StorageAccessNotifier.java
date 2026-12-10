@@ -83,7 +83,9 @@ public final class StorageAccessNotifier implements ConsentPresenter {
                 builder.setTimeoutAfter(10 * 60 * 1000L);
             }
 
-            builder.addAction(action("Izinkan sekali", ACTION_ALLOW_ONCE, packageName, request.getRequestId()));
+            if (!operation.isWrite()) {
+                builder.addAction(action("Izinkan sekali", ACTION_ALLOW_ONCE, packageName, request.getRequestId()));
+            }
             if (!documentsUi) {
                 builder.addAction(action("Selalu izinkan", ACTION_ALLOW_ALWAYS, packageName, request.getRequestId()));
             }

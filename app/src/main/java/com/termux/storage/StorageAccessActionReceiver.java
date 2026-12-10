@@ -87,8 +87,15 @@ public final class StorageAccessActionReceiver extends BroadcastReceiver {
                 return;
 
             case StorageAccessNotifier.ACTION_ALLOW_ONCE:
+                if (pending.getOperation().isWrite()) {
+                    // "Allow once" is a read grant by definition (spec §5): a write needs the
+                    // standing allow list, which the user can revoke later.
+                    manager.clearPending(packageName);
+                    cancel(context, packageName);
+                    return;
+                }
                 manager.grantToken(packageName, currentUid, pending.getDocumentId(),
-                    System.currentTimeMillis(), level.isSingleUse(), !pending.getOperation().isWrite());
+                    System.currentTimeMillis(), level.isSingleUse(), true);
                 manager.resetDenials(packageName);
                 manager.clearPending(packageName);
                 cancel(context, packageName);
