@@ -26,28 +26,34 @@ public final class PendingRequest {
     private final @NonNull String mDocumentId;
     private final @NonNull String mDisplayName;
     private final String mCertificateDigest;
+    private final boolean mFolderScope;
 
     public PendingRequest(@NonNull String requestId, long createdAt,
                           @NonNull StorageAccessOperation operation,
                           @NonNull String documentId, @NonNull String displayName,
-                          String certificateDigest) {
+                          boolean folderScope, String certificateDigest) {
         mRequestId = requestId;
         mCreatedAt = createdAt;
         mOperation = operation;
         mDocumentId = documentId;
         mDisplayName = displayName;
         mCertificateDigest = certificateDigest;
+        mFolderScope = folderScope;
     }
 
     public static PendingRequest create(@NonNull String requestId,
                                         @NonNull StorageAccessOperation operation,
                                         @NonNull String documentId, @NonNull String displayName,
-                                        String certificateDigest) {
+                                        boolean folderScope, String certificateDigest) {
         return new PendingRequest(requestId, System.currentTimeMillis(), operation, documentId,
-            displayName, certificateDigest);
+            displayName, folderScope, certificateDigest);
     }
 
     /** Digest of the signing certificate at the moment the notification was shown. */
+    public boolean isFolderScope() {
+        return mFolderScope;
+    }
+
     public String getCertificateDigest() {
         return mCertificateDigest;
     }
@@ -80,19 +86,20 @@ public final class PendingRequest {
     String encode() {
         return mRequestId + "|" + mCreatedAt + "|" + mOperation.name() + "|"
             + base64(mDocumentId) + "|" + base64(mDisplayName) + "|"
-            + base64(mCertificateDigest == null ? "" : mCertificateDigest);
+            + base64(mCertificateDigest == null ? "" : mCertificateDigest) + "|"
+            + (mFolderScope ? "1" : "0");
     }
 
     /** @return the decoded request, or {@code null} when the stored value cannot be understood. */
     @Nullable
     public static PendingRequest decode(String value) {
         if (value == null) return null;
-        String[] parts = value.split("\\|", 6);
-        if (parts.length != 6) return null;
+        String[] parts = value.split("\\|", 7);
+        if (parts.length != 7) return null;
         try {
             return new PendingRequest(parts[0], Long.parseLong(parts[1]),
                 StorageAccessOperation.valueOf(parts[2]), unbase64(parts[3]), unbase64(parts[4]),
-                unbase64(parts[5]));
+                "1".equals(parts[6]), unbase64(parts[5]));
         } catch (Throwable t) {
             return null;
         }
