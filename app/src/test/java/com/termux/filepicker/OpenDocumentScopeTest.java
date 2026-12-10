@@ -210,7 +210,7 @@ public class OpenDocumentScopeTest {
         }
 
         @Override
-        protected StorageAccessGate createGate(Context context, String callingPackage, int callingUid) {
+        StorageAccessGate createGate(Context context, String callingPackage, int callingUid) {
             return new StorageAccessGate(mManager, mPresenter, mIdentity, () -> NOW,
                 "/nonexistent-home", Collections.singletonList(mVolumePath));
         }

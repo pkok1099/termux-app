@@ -91,6 +91,9 @@ public class TermuxDocumentsProviderTest {
         new File(deep, "inner.txt").createNewFile();
         // termux-setup-storage does exactly this: a symlink in $HOME pointing at the volume.
         Files.createSymbolicLink(new File(homeDir, "storage").toPath(), volumeDir.toPath());
+        // If this is ever swapped for a plain directory the lexical-id test stops being able to
+        // fail, so the fixture shape is asserted too.
+        Assert.assertTrue(Files.isSymbolicLink(new File(homeDir, "storage").toPath()));
 
         mProvider = new TestProvider(mHome, mVolume);
         attach(context, mProvider);
@@ -196,6 +199,8 @@ public class TermuxDocumentsProviderTest {
         } finally {
             if (cursor != null) cursor.close();
         }
+        Assert.assertTrue("$HOME needs no consent at any level",
+            ((TestProvider) mProvider).mPresenter.requests.isEmpty());
     }
 
     @Test
@@ -221,7 +226,7 @@ public class TermuxDocumentsProviderTest {
      * hidden, so listing below {@code ~/storage} is a file error and not a name/size oracle.
      */
     @Test
-    public void sharedStorageMetadataIsHiddenWhileTheFeatureIsOff() {
+    public void sharedStorageMetadataIsHiddenWhileTheFeatureIsOff() throws FileNotFoundException {
         mManager.setLevel(StorageAccessLevel.OFF);
         try {
             Cursor cursor = mProvider.queryChildDocuments(mHome + "/storage", PROJECTION, (String) null);
@@ -229,6 +234,14 @@ public class TermuxDocumentsProviderTest {
             Assert.fail("the listing must be refused while the feature is off");
         } catch (FileNotFoundException expected) {
             // as documented: OFF behaves exactly like the audited patch
+        }
+        // ...while $HOME itself stays listable. The inside-$HOME return has to come before the
+        // feature-level check, otherwise turning the feature off empties the picker root.
+        Cursor home = mProvider.queryChildDocuments(mHome, PROJECTION, (String) null);
+        try {
+            Assert.assertEquals(4, home.getCount());
+        } finally {
+            home.close();
         }
     }
 
@@ -262,6 +275,23 @@ public class TermuxDocumentsProviderTest {
         mManager.clearPending("com.example.reader");
         mManager.grantToken("com.example.reader", 10123, mVolume + "/vol.txt", 1_000_000L, false, true);
         mProvider.openDocument(id, "r", null).close();
+    }
+
+    /**
+     * The provider must build the gate for the binder caller, not for itself. Under Robolectric
+     * both are the same uid, so the caller uid is shadowed to prove which one is forwarded.
+     */
+    @Test
+    public void theGateIsBuiltForTheBinderCaller() {
+        final int callerUid = 10123;
+        org.robolectric.shadows.ShadowBinder.setCallingUid(callerUid);
+        try {
+            mProvider.openDocument(mHome + "/storage/vol.txt", "r", null).close();
+            Assert.fail("the foreign caller has no grant yet");
+        } catch (IOException expected) {
+            // denied; what matters is the uid the provider handed to the gate
+        }
+        Assert.assertEquals(callerUid, ((TestProvider) mProvider).mSeenCallingUid);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -306,6 +336,9 @@ public class TermuxDocumentsProviderTest {
         private final String mHomePath;
         private final String mVolumePath;
         private final StorageAccessManager mManager;
+        /** What the provider forwarded, so a regression to its own uid can be caught. */
+        int mSeenCallingUid = Integer.MIN_VALUE;
+        final SilentPresenter mPresenter = new SilentPresenter();
 
         TestProvider(String homePath, String volumePath) {
             mHomePath = homePath;
@@ -314,20 +347,21 @@ public class TermuxDocumentsProviderTest {
         }
 
         @Override
-        protected boolean isInsideHome(String canonicalPath) {
+        boolean isInsideHome(String canonicalPath) {
             return isUnder(mHomePath, canonicalPath);
         }
 
         @Override
-        protected boolean isMetadataAllowed(String canonicalPath) {
+        boolean isMetadataAllowed(String canonicalPath) {
             return isUnder(mHomePath, canonicalPath) || isUnder(mVolumePath, canonicalPath);
         }
 
         @Override
-        protected StorageAccessGate createGate(Context context, String callingPackage, int callingUid) {
+        StorageAccessGate createGate(Context context, String callingPackage, int callingUid) {
+            mSeenCallingUid = callingUid;
             // These tests are about the ids, not the policy: a gate that treats the tree as $HOME
             // and the volume as shared storage lets an allow through so "openable" can be asserted.
-            return new StorageAccessGate(mManager, new SilentPresenter(), new OwnUidIdentity(),
+            return new StorageAccessGate(mManager, mPresenter, new OwnUidIdentity(),
                 () -> 1_000_000L, mHomePath, Collections.singletonList(mVolumePath));
         }
 
