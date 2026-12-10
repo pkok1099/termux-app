@@ -235,4 +235,27 @@
     <!-- Donate Preference -->
     <string name="donate_preference_title">Donate</string>
 
+
+    <!-- Storage access (per-app permission for paths outside $HOME) -->
+    <string name="termux_storage_access_title">Akses penyimpanan (storage)</string>
+    <string name="termux_storage_access_summary">Izinkan aplikasi tertentu membuka berkas di luar folder Termux</string>
+    <string name="termux_storage_access_explanation">Berkas di luar folder Termux (mis. lewat ~/storage) hanya bisa dibuka aplikasi yang kamu izinkan. Setelah menyetujui lewat notifikasi, buka ulang berkasnya di aplikasi itu. Pada level Mati semua akses tetap ditolak.</string>
+    <string name="termux_storage_access_strict_note">Level Ketat: aplikasi yang membuka berkas dua kali (cek header lalu buka ulang) bisa gagal memuat berkas.</string>
+    <string name="termux_storage_access_picker_note">Memilih berkas lewat file picker bisa memunculkan dua permintaan: satu untuk DocumentsUI (thumbnail) dan satu untuk aplikasi penerima.</string>
+    <string name="termux_storage_access_process_note">Yang membaca berkas bisa proses pembantu milik aplikasi, bukan aplikasi yang kamu pilih.</string>
+    <string name="termux_storage_access_allowed_title">Aplikasi diizinkan</string>
+    <string name="termux_storage_access_add_app">Tambah aplikasi</string>
+    <string name="termux_storage_access_tap_to_revoke">ketuk untuk mencabut izin</string>
+    <string name="termux_storage_access_blocked_title">Aplikasi diblokir</string>
+    <string name="termux_storage_access_blocked_empty">Tidak ada aplikasi diblokir.</string>
+    <string name="termux_storage_access_tap_to_unblock">ketuk untuk membuka blokir</string>
+    <string name="termux_storage_access_level_title">Level</string>
+    <string name="termux_storage_access_level_off">Mati</string>
+    <string name="termux_storage_access_level_low">Rendah</string>
+    <string name="termux_storage_access_level_medium">Sedang</string>
+    <string name="termux_storage_access_level_strict">Ketat</string>
+    <string name="termux_storage_access_level_off_summary">Semua akses di luar folder Termux ditolak, tanpa notifikasi.</string>
+    <string name="termux_storage_access_level_low_summary">Baca dan thumbnail bisa diizinkan per aplikasi; menulis dan menghapus selalu ditolak.</string>
+    <string name="termux_storage_access_level_medium_summary">Baca, thumbnail, membuat, menghapus, dan mengubah nama bisa diizinkan per aplikasi.</string>
+    <string name="termux_storage_access_level_strict_summary">Seperti Sedang, tetapi izin sekali-pakai hanya berlaku untuk satu kali buka dan operasi tulis selalu ditolak.</string>
 </resources>

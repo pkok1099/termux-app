@@ -1,9 +1,11 @@
 package com.termux.filepicker;
 
+import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.graphics.Point;
+import android.os.Binder;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract.Document;
@@ -13,6 +15,11 @@ import android.webkit.MimeTypeMap;
 
 import com.termux.R;
 import com.termux.shared.termux.TermuxConstants;
+import com.termux.storage.StorageAccessGate;
+import com.termux.storage.StorageAccessLevel;
+import com.termux.storage.StorageAccessManager;
+import com.termux.storage.StorageAccessNotifier;
+import com.termux.storage.StorageAccessOperation;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -24,6 +31,12 @@ import java.util.LinkedList;
  * A document provider for the Storage Access Framework which exposes the files in the
  * $HOME/ directory to other apps.
  * <p/>
+ * Files outside $HOME (for example the shared storage reached through the {@code ~/storage}
+ * symlinks) are only reachable after the user grants that specific app permission; see
+ * {@link StorageAccessGate}. Metadata (listing) for such paths is available once the feature is
+ * enabled, because the framework itself browses on behalf of the picking app and cannot be
+ * attributed to it.
+ * <p/>
  * Note that this replaces providing an activity matching the ACTION_GET_CONTENT intent:
  * <p/>
  * "A document provider and ACTION_GET_CONTENT should be considered mutually exclusive. If you
@@ -32,6 +45,8 @@ import java.util.LinkedList;
  * - http://developer.android.com/guide/topics/providers/document-provider.html#43
  */
 public class TermuxDocumentsProvider extends DocumentsProvider {
+
+    private static final String LOG_TAG = "TermuxDocumentsProvider";
 
     private static final String ALL_MIME_TYPES = "*/*";
 
@@ -62,6 +77,17 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         Document.COLUMN_SIZE
     };
 
+    private volatile StorageAccessNotifier mNotifier;
+
+    private StorageAccessNotifier getNotifier(Context context) {
+        StorageAccessNotifier notifier = mNotifier;
+        if (notifier == null) {
+            notifier = new StorageAccessNotifier(context, StorageAccessManager.getInstance(context));
+            mNotifier = notifier;
+        }
+        return notifier;
+    }
+
     @Override
     public Cursor queryRoots(String[] projection) {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_ROOT_PROJECTION);
@@ -82,30 +108,34 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     @Override
     public Cursor queryDocument(String documentId, String[] projection) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
-        includeFile(result, documentId, null);
+        includeFile(result, resolveForMetadata(documentId));
         return result;
     }
 
     @Override
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
-        final File parent = getFileForDocId(parentDocumentId);
+        final File parent = resolveForMetadata(parentDocumentId);
         for (File file : parent.listFiles()) {
-            includeFile(result, null, file);
+            includeFile(result, file);
         }
         return result;
     }
 
     @Override
     public ParcelFileDescriptor openDocument(final String documentId, String mode, CancellationSignal signal) throws FileNotFoundException {
-        final File file = getFileForDocId(documentId);
+        // openDocument is the only door for both reading and writing, so the decision is made from
+        // the mode argument: a "w" mode is a write even though the method name says "open".
+        final StorageAccessOperation operation = isWriteMode(mode)
+            ? StorageAccessOperation.CREATE : StorageAccessOperation.READ;
+        final File file = resolveForOperation(documentId, operation);
         final int accessMode = ParcelFileDescriptor.parseMode(mode);
         return ParcelFileDescriptor.open(file, accessMode);
     }
 
     @Override
     public AssetFileDescriptor openDocumentThumbnail(String documentId, Point sizeHint, CancellationSignal signal) throws FileNotFoundException {
-        final File file = getFileForDocId(documentId);
+        final File file = resolveForOperation(documentId, StorageAccessOperation.THUMBNAIL);
         final ParcelFileDescriptor pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
         return new AssetFileDescriptor(pfd, 0, file.length());
     }
@@ -125,8 +155,8 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             throw new FileNotFoundException("Invalid document name '" + displayName + "'");
         }
 
-        // Resolving the parent through getFileForDocId() also applies its $HOME confinement.
-        final File parentFile = getFileForDocId(parentDocumentId);
+        // The parent is gated: a new file outside $HOME needs a write grant for this app.
+        final File parentFile = resolveForOperation(parentDocumentId, StorageAccessOperation.CREATE);
         if (!parentFile.isDirectory()) {
             throw new FileNotFoundException(parentFile.getAbsolutePath() + " is not a directory");
         }
@@ -164,7 +194,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public void deleteDocument(String documentId) throws FileNotFoundException {
-        File file = getFileForDocId(documentId);
+        File file = resolveForOperation(documentId, StorageAccessOperation.DELETE);
         if (!file.delete()) {
             throw new FileNotFoundException("Failed to delete document with id " + documentId);
         }
@@ -172,30 +202,30 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public String getDocumentType(String documentId) throws FileNotFoundException {
-        File file = getFileForDocId(documentId);
+        File file = resolveForMetadata(documentId);
         return getMimeType(file);
     }
 
     @Override
     public Cursor querySearchDocuments(String rootId, String query, String[] projection) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
-        final File parent = getFileForDocId(rootId);
+        final File parent = resolveForMetadata(rootId);
 
         // This example implementation searches file names for the query and doesn't rank search
         // results, so we can stop as soon as we find a sufficient number of matches.  Other
-        // implementations might rank results and use other data about files, rather than the file
-        // name, to produce a match.
+        // implementations might rank search results and use other data about files, rather than the
+        // file name, to produce a match.
         final LinkedList<File> pending = new LinkedList<>();
         pending.add(parent);
 
         final int MAX_SEARCH_RESULTS = 50;
         while (!pending.isEmpty() && result.getCount() < MAX_SEARCH_RESULTS) {
             final File file = pending.removeFirst();
-            // Avoid directories outside the $HOME directory linked with symlinks (to avoid e.g. search
-            // through the whole SD card).
+            // Search stays inside $HOME: unlike listing, it is not needed to make the feature
+            // usable, and it would walk the whole shared storage.
             boolean isInsideHome;
             try {
-                isInsideHome = file.getCanonicalPath().startsWith(TermuxConstants.TERMUX_HOME_DIR_PATH);
+                isInsideHome = StorageAccessGate.isInsideHome(file.getCanonicalPath());
             } catch (IOException e) {
                 isInsideHome = true;
             }
@@ -204,7 +234,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
                     Collections.addAll(pending, file.listFiles());
                 } else {
                     if (file.getName().toLowerCase().contains(query)) {
-                        includeFile(result, null, file);
+                        includeFile(result, file);
                     }
                 }
             }
@@ -215,9 +245,25 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public boolean isChildDocument(String parentDocumentId, String documentId) {
-        // Containment has to be decided on canonical paths with a separator boundary: a raw
-        // startsWith() also reports ".../home/a" as the parent of ".../home/abc" and ignores ".."
-        // segments and symlinks, so a tree-granted app could name a document outside its tree.
+        // A document id is supplied by the client, so containment has to be decided on canonical
+        // paths with a separator boundary: a raw startsWith() also reports ".../home/a" as the
+        // parent of ".../home/abc" and ignores ".." segments and symlinks, so a tree-granted app
+        // could name a document outside its tree.
+        if (!StorageAccessGate.isValidDocumentId(parentDocumentId) ||
+            !StorageAccessGate.isValidDocumentId(documentId)) {
+            return false;
+        }
+
+        // Lexical containment first. It is what makes a storage tree usable at all: a child that is
+        // a symlink into shared storage resolves to a path outside its parent, so a purely canonical
+        // answer would make DocumentsProvider.enforceTree() reject it before the gate ever runs.
+        // This is only safe because isValidDocumentId() rejects "." and ".." segments, so a lexical
+        // child cannot climb out of the tree.
+        if (documentId.equals(parentDocumentId)) return true;
+        if (documentId.startsWith(parentDocumentId + File.separator)) return true;
+
+        // Canonical containment still covers everything else (e.g. ".../home/a" is not the parent
+        // of ".../home/abc").
         try {
             final String canonicalParentPath = new File(parentDocumentId).getCanonicalPath();
             final String canonicalDocumentPath = new File(documentId).getCanonicalPath();
@@ -233,41 +279,71 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     /**
      * Get the document id given a file. This document id must be consistent across time as other
      * applications may save the ID and use it to reference documents later.
-     * <p/>
-     * The reverse of @{link #getFileForDocId}.
      */
     private static String getDocIdForFile(File file) {
         return file.getAbsolutePath();
     }
 
     /**
-     * Get the file given a document id (the reverse of {@link #getDocIdForFile(File)}).
+     * Turns a client supplied document id into a file, with no policy decision: the id must be a
+     * plain absolute path, and the returned file is the canonical path that will actually be used
+     * (so the check and the open cannot disagree).
      */
-    private static File getFileForDocId(String docId) throws FileNotFoundException {
-        final File file = new File(docId);
-        if (!file.exists()) throw new FileNotFoundException(file.getAbsolutePath() + " not found");
-
-        // A document id is an absolute path supplied by the client, so it must be resolved and
-        // confined to $HOME before it is handed to any caller: otherwise an app holding a grant on
-        // one folder can read, overwrite or delete any file the Termux uid can reach (including
-        // ~/storage/* symlink targets) by using ".." in the id.
-        final String canonicalBaseDirPath;
-        final String canonicalFilePath;
-        try {
-            canonicalBaseDirPath = BASE_DIR.getCanonicalPath();
-            canonicalFilePath = file.getCanonicalPath();
-        } catch (IOException e) {
-            throw new FileNotFoundException(file.getAbsolutePath() + " cannot be resolved");
+    private static File resolveDocument(String documentId) throws FileNotFoundException {
+        if (!StorageAccessGate.isValidDocumentId(documentId)) {
+            throw new FileNotFoundException("Invalid document id");
         }
+        final File file = new File(documentId);
+        final String canonicalPath;
+        try {
+            canonicalPath = file.getCanonicalPath();
+        } catch (IOException e) {
+            throw new FileNotFoundException("Cannot resolve document id");
+        }
+        final File canonicalFile = new File(canonicalPath);
+        if (!canonicalFile.exists()) throw new FileNotFoundException(canonicalPath + " not found");
+        return canonicalFile;
+    }
 
-        if (!canonicalFilePath.equals(canonicalBaseDirPath) &&
-            !canonicalFilePath.startsWith(canonicalBaseDirPath + File.separator)) {
+    /** Whether the permission feature is on at all; when it is off, outside paths stay invisible. */
+    private boolean isFeatureEnabled() {
+        Context context = getContext();
+        if (context == null) return false;
+        return StorageAccessManager.getInstance(context).getLevel() != StorageAccessLevel.OFF;
+    }
+
+    /**
+     * Metadata (listing, mime type) for a document. Paths outside $HOME stay hidden while the
+     * feature is off, which keeps the behaviour identical to the audited patch.
+     */
+    private File resolveForMetadata(String documentId) throws FileNotFoundException {
+        final File file = resolveDocument(documentId);
+        if (!StorageAccessGate.isInsideHome(file.getAbsolutePath()) && !isFeatureEnabled()) {
             throw new FileNotFoundException(file.getAbsolutePath() + " not under " + BASE_DIR.getAbsolutePath());
         }
+        return file;
+    }
 
-        // Return the resolved path: the caller must open exactly the path that was checked, not the
-        // un-resolved one, which could be swapped between the check and the open (TOCTOU).
-        return new File(canonicalFilePath);
+    /**
+     * Content access: the gate decides whether this caller may touch this path. Returns the same
+     * canonical file that was evaluated, never a re-parsed id.
+     */
+    private File resolveForOperation(String documentId, StorageAccessOperation operation) throws FileNotFoundException {
+        final File file = resolveDocument(documentId);
+        Context context = getContext();
+        if (context == null) throw new FileNotFoundException("Provider has no context");
+        StorageAccessGate gate = StorageAccessGate.create(context, getNotifier(context),
+            getCallingPackage(), Binder.getCallingUid());
+        if (!gate.allowAccess(file, operation)) {
+            throw new FileNotFoundException("Access denied: " + operation.getLabel());
+        }
+        return file;
+    }
+
+    /** {@code openDocument} modes: anything containing "w" writes. Unknown modes fail closed. */
+    static boolean isWriteMode(String mode) {
+        if (mode == null || mode.isEmpty()) return true;
+        return mode.contains("w");
     }
 
     private static String getMimeType(File file) {
@@ -289,31 +365,23 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      * Add a representation of a file to a cursor.
      *
      * @param result the cursor to modify
-     * @param docId  the document ID representing the desired file (may be null if given file)
-     * @param file   the File object representing the desired file (may be null if given docID)
+     * @param file   the File object representing the desired file
      */
-    private void includeFile(MatrixCursor result, String docId, File file)
-        throws FileNotFoundException {
-        if (docId == null) {
-            docId = getDocIdForFile(file);
-        } else {
-            file = getFileForDocId(docId);
-        }
-
+    private void includeFile(MatrixCursor result, File file) {
         int flags = 0;
         if (file.isDirectory()) {
             if (file.canWrite()) flags |= Document.FLAG_DIR_SUPPORTS_CREATE;
         } else if (file.canWrite()) {
             flags |= Document.FLAG_SUPPORTS_WRITE;
         }
-        if (file.getParentFile().canWrite()) flags |= Document.FLAG_SUPPORTS_DELETE;
+        if (file.getParentFile() != null && file.getParentFile().canWrite()) flags |= Document.FLAG_SUPPORTS_DELETE;
 
         final String displayName = file.getName();
         final String mimeType = getMimeType(file);
         if (mimeType.startsWith("image/")) flags |= Document.FLAG_SUPPORTS_THUMBNAIL;
 
         final MatrixCursor.RowBuilder row = result.newRow();
-        row.add(Document.COLUMN_DOCUMENT_ID, docId);
+        row.add(Document.COLUMN_DOCUMENT_ID, getDocIdForFile(file));
         row.add(Document.COLUMN_DISPLAY_NAME, displayName);
         row.add(Document.COLUMN_SIZE, file.length());
         row.add(Document.COLUMN_MIME_TYPE, mimeType);

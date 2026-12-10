@@ -1,0 +1,179 @@
+package com.termux.storage;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import android.content.Context;
+import android.util.Log;
+
+import com.termux.shared.termux.TermuxConstants;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.UUID;
+import java.util.function.LongSupplier;
+
+/**
+ * The single decision point for "may this caller touch this path outside $HOME?".
+ *
+ * <p>Order of evaluation is fixed and fail-closed (spec §4): inside $HOME first (no gate at all),
+ * then own uid, level, caller identity, user profile, operation class, block list, allow list,
+ * one-shot grant, cooldown, notification availability. Any exception means deny.
+ */
+public final class StorageAccessGate {
+
+    private static final String LOG_TAG = "StorageAccessGate";
+
+    /** Document ids come from the caller, so they are truncated before being logged. */
+    private static final int MAX_LOGGED_LENGTH = 256;
+
+    private final StorageAccessManager mManager;
+    private final ConsentPresenter mPresenter;
+    private final CallerIdentity mIdentity;
+    private final LongSupplier mClock;
+
+    private static volatile String sCanonicalHomePath;
+
+    public StorageAccessGate(@NonNull StorageAccessManager manager, @NonNull ConsentPresenter presenter,
+                             @NonNull CallerIdentity identity, @NonNull LongSupplier clock) {
+        mManager = manager;
+        mPresenter = presenter;
+        mIdentity = identity;
+        mClock = clock;
+    }
+
+    @NonNull
+    public static StorageAccessGate create(@NonNull Context context,
+                                           @NonNull StorageAccessNotifier notifier,
+                                           @Nullable String callingPackage, int callingUid) {
+        StorageAccessManager manager = StorageAccessManager.getInstance(context);
+        AndroidCallerIdentity identity = new AndroidCallerIdentity(context, callingUid, callingPackage);
+        return new StorageAccessGate(manager, notifier, identity, System::currentTimeMillis);
+    }
+
+    /**
+     * Rejects document ids that no honest SAF client sends: relative ids and ids with "." or ".."
+     * segments. The provider never emits those, and they are the raw material for escaping a tree.
+     */
+    public static boolean isValidDocumentId(@Nullable String documentId) {
+        if (documentId == null || documentId.isEmpty()) return false;
+        if (!documentId.startsWith("/")) return false;
+        if (documentId.contains("//")) return false;
+        String[] segments = documentId.split("/", -1);
+        for (String segment : segments) {
+            if (".".equals(segment) || "..".equals(segment)) return false;
+        }
+        return true;
+    }
+
+    /** Whether the (canonical) path is inside $HOME, i.e. needs no permission at all. */
+    public static boolean isInsideHome(@NonNull String canonicalPath) {
+        String home = canonicalHomePath();
+        if (home == null) return false;
+        return canonicalPath.equals(home) || canonicalPath.startsWith(home + File.separator);
+    }
+
+    @Nullable
+    private static String canonicalHomePath() {
+        String home = sCanonicalHomePath;
+        if (home != null) return home;
+        try {
+            home = TermuxConstants.TERMUX_HOME_DIR.getCanonicalPath();
+            sCanonicalHomePath = home;
+            return home;
+        } catch (IOException e) {
+            Log.e(LOG_TAG, "cannot resolve home directory: " + e);
+            return null;
+        }
+    }
+
+    /**
+     * @param canonicalFile the already resolved file that the caller is about to open or change.
+     * @return true when the operation may proceed.
+     */
+    public boolean allowAccess(@NonNull File canonicalFile, @NonNull StorageAccessOperation operation) {
+        try {
+            return decide(canonicalFile.getAbsolutePath(), canonicalFile.getName(), operation);
+        } catch (Throwable t) {
+            // The provider runs in the main Termux process: an exception here would kill sessions.
+            Log.e(LOG_TAG, "gate failure, denying access: " + t);
+            return false;
+        }
+    }
+
+    private boolean decide(@NonNull String canonicalPath, @NonNull String displayName,
+                           @NonNull StorageAccessOperation operation) {
+        if (isInsideHome(canonicalPath)) return true;
+
+        // The OFF invariant comes first: at that level the behaviour must be identical to the
+        // audited patch, which denies every caller - including Termux itself.
+        StorageAccessLevel level = mManager.getLevel();
+        if (level == StorageAccessLevel.OFF) return deny(canonicalPath, operation, "feature off");
+
+        int uid = mIdentity.callingUid();
+        // Termux itself and its shared-uid plugin family already have direct filesystem access.
+        if (uid == mIdentity.myUid()) return true;
+
+        String packageName = mIdentity.callingPackage();
+        if (packageName == null || packageName.isEmpty()) {
+            return deny(canonicalPath, operation, "caller not attributable");
+        }
+        int expectedUid = mIdentity.uidOf(packageName);
+        if (expectedUid < 0 || expectedUid != uid) {
+            return deny(canonicalPath, operation, "uid does not match package");
+        }
+        if (!mIdentity.isSameUser(uid)) {
+            return deny(canonicalPath, operation, "different user profile");
+        }
+        if (!level.canGrant(operation)) {
+            return deny(canonicalPath, operation, "operation not grantable at level " + level);
+        }
+        if (mManager.isPackageBlocked(packageName)) {
+            return deny(canonicalPath, operation, "package blocked");
+        }
+
+        String approvedDigest = mManager.getAllowedCertificateDigest(packageName);
+        if (approvedDigest != null) {
+            String currentDigest = mIdentity.certificateDigest(packageName);
+            if (currentDigest != null && currentDigest.equals(approvedDigest)) return true;
+            // Same package name, different signing key: not the app the user approved.
+            mManager.revokePackage(packageName);
+            return deny(canonicalPath, operation, "signing certificate changed, permission revoked");
+        }
+
+        long now = mClock.getAsLong();
+        if (mManager.consumeToken(packageName, uid, canonicalPath, now)) return true;
+
+        // A request that is still on screen is never retargeted: the user may be looking at file A
+        // while this call is for file B, so B is refused silently and A stays pending.
+        PendingRequest pending = mManager.getPending(packageName);
+        if (pending != null && !pending.isExpired(now)) {
+            return deny(canonicalPath, operation, "consent already pending for this app");
+        }
+        if (pending != null) mManager.clearPending(packageName);
+        if (!mPresenter.canPresent()) {
+            return deny(canonicalPath, operation, "consent cannot be shown");
+        }
+
+        mPresenter.present(packageName, uid, canonicalPath, displayName, operation);
+        return deny(canonicalPath, operation, "consent requested");
+    }
+
+    private static boolean deny(@NonNull String canonicalPath, @NonNull StorageAccessOperation operation,
+                                @NonNull String reason) {
+        Log.i(LOG_TAG, "denied " + operation.getLabel() + " for " + safe(canonicalPath) + ": " + reason);
+        return false;
+    }
+
+    /** Caller supplied text must not be able to forge log lines. */
+    private static String safe(@NonNull String value) {
+        String cleaned = value.replace('\n', ' ').replace('\r', ' ');
+        return cleaned.length() > MAX_LOGGED_LENGTH ? cleaned.substring(0, MAX_LOGGED_LENGTH) + "..." : cleaned;
+    }
+
+    /** Convenience for the receiver: a fresh, unguessable request id. */
+    @NonNull
+    public static String newRequestId() {
+        return UUID.randomUUID().toString();
+    }
+}
