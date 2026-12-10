@@ -169,46 +169,87 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
     }
 
     private void showAppPicker(Context context) {
-        PackageManager packageManager = context.getPackageManager();
-        List<ApplicationInfo> installed = packageManager.getInstalledApplications(0);
+        final PackageManager packageManager = context.getPackageManager();
         final List<String> packages = new ArrayList<>();
         final List<String> labels = new ArrayList<>();
-        for (ApplicationInfo info : installed) {
-            String packageName = info.packageName;
+
+        // Only launchable apps: querying every installed package is heavy and most of them have no
+        // reason to read ~/storage. Package visibility still applies, so this is best effort.
+        android.content.Intent launcher = new android.content.Intent(android.content.Intent.ACTION_MAIN);
+        launcher.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+        for (android.content.pm.ResolveInfo info : packageManager.queryIntentActivities(launcher, 0)) {
+            String packageName = info.activityInfo.packageName;
             if (packageName.equals(context.getPackageName())) continue;
+            if (packages.contains(packageName)) continue;
             if (mManager.getAllowedCertificateDigest(packageName) != null) continue;
             // The picker must never be permanently allowed: it acts for every app that uses it.
             if (com.termux.storage.StorageAccessNotifier.isDocumentsUi(packageName)) continue;
             packages.add(packageName);
-            labels.add(String.valueOf(packageManager.getApplicationLabel(info)));
+            labels.add(String.valueOf(info.loadLabel(packageManager)));
         }
-        // Sort the two lists together by label, without needing a Comparator on CharSequence.
-        List<Integer> order = new ArrayList<>();
-        for (int i = 0; i < packages.size(); i++) order.add(i);
-        Collections.sort(order, (left, right) ->
-            labels.get(left).compareToIgnoreCase(labels.get(right)));
 
-        CharSequence[] items = new CharSequence[order.size()];
-        for (int i = 0; i < order.size(); i++) items[i] = labels.get(order.get(i));
+        final android.widget.EditText search = new android.widget.EditText(context);
+        search.setHint(R.string.termux_storage_access_search_hint);
+        search.setSingleLine(true);
 
-        new AlertDialog.Builder(context)
-            .setTitle(R.string.termux_storage_access_add_app)
-            .setItems(items, (DialogInterface dialog, int which) -> {
-                if (which < 0 || which >= order.size()) return;
-                String packageName = packages.get(order.get(which));
-                com.termux.storage.AndroidCallerIdentity identity =
-                    new com.termux.storage.AndroidCallerIdentity(context, -1, packageName);
-                int uid;
-                try {
-                    uid = packageManager.getPackageUid(packageName, 0);
-                } catch (Throwable t) {
-                    return;
+        final List<Integer> visible = new ArrayList<>();
+        for (int i = 0; i < packages.size(); i++) visible.add(i);
+
+        final android.widget.ListView list = new android.widget.ListView(context);
+        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+            context, android.R.layout.simple_list_item_1, new ArrayList<>());
+        list.setAdapter(adapter);
+
+        final Runnable refilter = () -> {
+            String needle = search.getText().toString().trim().toLowerCase();
+            visible.clear();
+            adapter.clear();
+            for (int i = 0; i < packages.size(); i++) {
+                if (needle.isEmpty()
+                    || labels.get(i).toLowerCase().contains(needle)
+                    || packages.get(i).toLowerCase().contains(needle)) {
+                    visible.add(i);
+                    adapter.add(labels.get(i) + "\n" + packages.get(i));
                 }
-                mManager.allowPackage(packageName, identity.certificateDigest(packageName), uid);
-                reload();
-            })
+            }
+            adapter.notifyDataSetChanged();
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) { refilter.run(); }
+        });
+
+        android.widget.LinearLayout column = new android.widget.LinearLayout(context);
+        column.setOrientation(android.widget.LinearLayout.VERTICAL);
+        column.addView(search);
+        column.addView(list, new android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final androidx.appcompat.app.AlertDialog dialog = new androidx.appcompat.app.AlertDialog.Builder(context)
+            .setTitle(R.string.termux_storage_access_add_app)
+            .setView(column)
             .setNegativeButton(android.R.string.cancel, null)
-            .show();
+            .create();
+
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= visible.size()) return;
+            String packageName = packages.get(visible.get(position));
+            com.termux.storage.AndroidCallerIdentity identity =
+                new com.termux.storage.AndroidCallerIdentity(context, -1, packageName);
+            int uid;
+            try {
+                uid = packageManager.getPackageUid(packageName, 0);
+            } catch (Throwable t) {
+                return;
+            }
+            mManager.allowPackage(packageName, identity.certificateDigest(packageName), uid);
+            dialog.dismiss();
+            reload();
+        });
+
+        refilter.run();
+        dialog.show();
     }
 
     private Set<String> installedPackages(Context context) {
