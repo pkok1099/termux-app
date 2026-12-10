@@ -133,8 +133,16 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         // the mode argument: a "w" mode is a write even though the method name says "open".
         final StorageAccessOperation operation = isWriteMode(mode)
             ? StorageAccessOperation.CREATE : StorageAccessOperation.READ;
+        // Validate the mode before doing any gate work: parseMode() accepts only the documented
+        // r/rt/w/wt/wa/rw/rwt set, and a client that sends something else (e.g. "rb") must get a
+        // file error, not an IllegalArgumentException surfacing as a provider crash.
+        final int accessMode;
+        try {
+            accessMode = ParcelFileDescriptor.parseMode(mode);
+        } catch (IllegalArgumentException e) {
+            throw new FileNotFoundException("Unsupported mode '" + mode + "'");
+        }
         final File file = resolveForOperation(documentId, operation);
-        final int accessMode = ParcelFileDescriptor.parseMode(mode);
         return ParcelFileDescriptor.open(file, accessMode);
     }
 
