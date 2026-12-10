@@ -108,7 +108,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     @Override
     public Cursor queryDocument(String documentId, String[] projection) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
-        includeFile(result, resolveForMetadata(documentId));
+        includeFile(result, resolveForMetadata(documentId), documentId);
         return result;
     }
 
@@ -121,7 +121,11 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         final File[] children = parent.listFiles();
         if (children != null) {
             for (File file : children) {
-                includeFile(result, file);
+                // The published document id stays lexically inside the requested tree. If we handed
+                // out the canonical path instead, DocumentsProvider.enforceTree() would reject it
+                // (a ~/sdcard child canonicalises to /storage/... which is outside $HOME) and the
+                // picker would show every folder below the first level as empty.
+                includeFile(result, file, childDocId(parentDocumentId, file.getName()));
             }
         }
         return result;
@@ -250,7 +254,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
                     if (children != null) Collections.addAll(pending, children);
                 } else {
                     if (file.getName().toLowerCase().contains(query)) {
-                        includeFile(result, file);
+                        includeFile(result, file, childDocId(rootId, file.getName()));
                     }
                 }
             }
@@ -389,7 +393,13 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      * @param result the cursor to modify
      * @param file   the File object representing the desired file
      */
-    private void includeFile(MatrixCursor result, File file) {
+    /** {@code parentDocId/name}, kept lexical so the document stays inside its tree. */
+    private static String childDocId(String parentDocumentId, String name) {
+        if (parentDocumentId.endsWith(File.separator)) return parentDocumentId + name;
+        return parentDocumentId + File.separator + name;
+    }
+
+    private void includeFile(MatrixCursor result, File file, String documentId) {
         int flags = 0;
         if (file.isDirectory()) {
             if (file.canWrite()) flags |= Document.FLAG_DIR_SUPPORTS_CREATE;
@@ -403,7 +413,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         if (mimeType.startsWith("image/")) flags |= Document.FLAG_SUPPORTS_THUMBNAIL;
 
         final MatrixCursor.RowBuilder row = result.newRow();
-        row.add(Document.COLUMN_DOCUMENT_ID, getDocIdForFile(file));
+        row.add(Document.COLUMN_DOCUMENT_ID, documentId);
         row.add(Document.COLUMN_DISPLAY_NAME, displayName);
         row.add(Document.COLUMN_SIZE, file.length());
         row.add(Document.COLUMN_MIME_TYPE, mimeType);
