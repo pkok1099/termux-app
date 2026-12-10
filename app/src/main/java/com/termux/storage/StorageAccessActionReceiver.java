@@ -52,7 +52,7 @@ public final class StorageAccessActionReceiver extends BroadcastReceiver {
             return;
         }
         StorageAccessLevel level = manager.getLevel();
-        if (level == StorageAccessLevel.OFF) {
+        if (level == StorageAccessLevel.OFF || level == StorageAccessLevel.LOCKDOWN) {
             manager.clearPending(packageName);
             cancel(context, packageName);
             return;

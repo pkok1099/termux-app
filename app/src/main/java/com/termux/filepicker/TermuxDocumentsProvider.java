@@ -254,7 +254,11 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
                     if (children != null) Collections.addAll(pending, children);
                 } else {
                     if (file.getName().toLowerCase().contains(query)) {
-                        includeFile(result, file, childDocId(rootId, file.getName()));
+                        // The hit can be several levels below rootId, so the id must be its real
+                        // path: rootId/name would point at a different file (or open the wrong
+                        // one when a same-named file exists at the root). Search stays inside
+                        // $HOME, and an absolute path there is still lexically inside the tree.
+                        includeFile(result, file, file.getAbsolutePath());
                     }
                 }
             }
