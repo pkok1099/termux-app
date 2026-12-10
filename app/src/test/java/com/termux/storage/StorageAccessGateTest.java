@@ -1,0 +1,215 @@
+package com.termux.storage;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import com.termux.shared.termux.TermuxConstants;
+
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** The policy matrix of the storage-access feature, without a device. */
+@RunWith(RobolectricTestRunner.class)
+public class StorageAccessGateTest {
+
+    private static final String PKG = "com.example.reader";
+    private static final int UID = 10123;
+    private static final int MY_UID = 10437;
+    private static final String DIGEST = "digest-a";
+
+    private StorageAccessManager mManager;
+    private FakeIdentity mIdentity;
+    private RecordingPresenter mPresenter;
+    private AtomicLong mClock;
+    private StorageAccessGate mGate;
+
+    private final File mOutside = new File("/storage/emulated/0/Download/song.mp3");
+    private final File mInside = new File(TermuxConstants.TERMUX_HOME_DIR_PATH + "/notes.txt");
+
+    @Before
+    public void setUp() {
+        Context context = RuntimeEnvironment.getApplication();
+        SharedPreferences preferences = context.getSharedPreferences("test_storage_access", Context.MODE_PRIVATE);
+        preferences.edit().clear().apply();
+        mManager = new StorageAccessManager(preferences);
+        mIdentity = new FakeIdentity();
+        mPresenter = new RecordingPresenter(true, mManager);
+        mClock = new AtomicLong(1_000_000L);
+        mGate = new StorageAccessGate(mManager, mPresenter, mIdentity, mClock::get);
+    }
+
+    @Test
+    public void insideHomeNeedsNoPermissionAtAnyLevel() {
+        for (StorageAccessLevel level : StorageAccessLevel.values()) {
+            mManager.setLevel(level);
+            Assert.assertTrue(level + " must allow $HOME reads", mGate.allowAccess(mInside, StorageAccessOperation.READ));
+        }
+    }
+
+    @Test
+    public void offDeniesOutsideWithoutAsking() {
+        mManager.setLevel(StorageAccessLevel.OFF);
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals("no notification at OFF", 0, mPresenter.requests.size());
+    }
+
+    @Test
+    public void lowGrantsReadButNeverWrite() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mManager.allowPackage(PKG, DIGEST, UID);
+
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.THUMBNAIL));
+        Assert.assertFalse("write is not grantable at LOW", mGate.allowAccess(mOutside, StorageAccessOperation.CREATE));
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.DELETE));
+    }
+
+    @Test
+    public void mediumGrantsWriteForAllowedPackage() {
+        mManager.setLevel(StorageAccessLevel.MEDIUM);
+        mManager.allowPackage(PKG, DIGEST, UID);
+
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.CREATE));
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.DELETE));
+    }
+
+    @Test
+    public void strictTokenIsSpentByOneOpen() {
+        mManager.setLevel(StorageAccessLevel.STRICT);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), true);
+
+        Assert.assertTrue("first open", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertFalse("second open", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+    }
+
+    @Test
+    public void mediumTokenSurvivesRepeatedOpensButExpiresAfterSixtySeconds() {
+        mManager.setLevel(StorageAccessLevel.MEDIUM);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false);
+
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertTrue("second open allowed in the window", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+
+        mClock.addAndGet(60_001L);
+        mPresenter.requests.clear();
+        Assert.assertFalse("expired grant", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals("expired grant asks again", 1, mPresenter.requests.size());
+    }
+
+    @Test
+    public void blockedPackageIsDeniedEvenWithALiveToken() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false);
+        mManager.blockPackage(PKG, mClock.get());
+
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+    }
+
+    @Test
+    public void changedCertificateRevokesThePermission() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mManager.allowPackage(PKG, DIGEST, UID);
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+
+        mIdentity.digest = "digest-other";
+        mPresenter.requests.clear();
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertNull("permission is dropped", mManager.getAllowedCertificateDigest(PKG));
+        Assert.assertEquals("no notification for a spoofed package", 0, mPresenter.requests.size());
+    }
+
+    @Test
+    public void unknownCallerIsDeniedAndNotAsked() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mIdentity.callingPackage = null;
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals(0, mPresenter.requests.size());
+
+        mIdentity.callingPackage = PKG;
+        mIdentity.uidOfPackage = 999; // does not match the calling uid
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals(0, mPresenter.requests.size());
+    }
+
+    @Test
+    public void ownUidIsAllowedButNotWhenTheFeatureIsOff() {
+        mIdentity.callingUid = MY_UID;
+        mManager.setLevel(StorageAccessLevel.OFF);
+        Assert.assertFalse("OFF keeps the audited behaviour for every caller",
+            mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+
+        mManager.setLevel(StorageAccessLevel.LOW);
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+    }
+
+    @Test
+    public void pendingRequestIsNotRetargetedToAnotherFile() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals(1, mPresenter.requests.size());
+
+        File otherFile = new File("/storage/emulated/0/Download/other.mp3");
+        Assert.assertFalse(mGate.allowAccess(otherFile, StorageAccessOperation.READ));
+        Assert.assertEquals("second file is refused silently, no new notification",
+            1, mPresenter.requests.size());
+        Assert.assertEquals("pending still points at the first file",
+            mOutside.getAbsolutePath(), mManager.getPending(PKG).getDocumentId());
+    }
+
+    @Test
+    public void documentIdPredicateRejectsTraversal() {
+        Assert.assertFalse(StorageAccessGate.isValidDocumentId("../etc/passwd"));
+        Assert.assertFalse(StorageAccessGate.isValidDocumentId("/data/../etc/passwd"));
+        Assert.assertFalse(StorageAccessGate.isValidDocumentId("/data//x"));
+        Assert.assertFalse(StorageAccessGate.isValidDocumentId("/data/./x"));
+        Assert.assertTrue(StorageAccessGate.isValidDocumentId(TermuxConstants.TERMUX_HOME_DIR_PATH + "/.bashrc"));
+        Assert.assertTrue(StorageAccessGate.isValidDocumentId("/storage/emulated/0/Photo.jpg"));
+    }
+
+    // ---------------------------------------------------------------- fakes
+
+    private static final class FakeIdentity implements CallerIdentity {
+        String callingPackage = PKG;
+        int callingUid = UID;
+        int uidOfPackage = UID;
+        String digest = DIGEST;
+
+        @Override public String callingPackage() { return callingPackage; }
+        @Override public int callingUid() { return callingUid; }
+        @Override public int myUid() { return MY_UID; }
+        @Override public int uidOf(String packageName) { return uidOfPackage; }
+        @Override public boolean isSameUser(int uid) { return true; }
+        @Override public String certificateDigest(String packageName) { return digest; }
+    }
+
+    /** Mirrors the real notifier: it also records the pending request, which the gate relies on. */
+    private static final class RecordingPresenter implements ConsentPresenter {
+        final List<String> requests = new ArrayList<>();
+        final boolean canPresent;
+        final StorageAccessManager manager;
+
+        RecordingPresenter(boolean canPresent, StorageAccessManager manager) {
+            this.canPresent = canPresent;
+            this.manager = manager;
+        }
+
+        @Override public boolean canPresent() { return canPresent; }
+
+        @Override public void present(String packageName, int uid, String documentId,
+                                      String displayName, StorageAccessOperation operation) {
+            requests.add(documentId);
+            manager.setPending(packageName,
+                PendingRequest.create("req-" + requests.size(), operation, documentId, displayName, "digest-a"));
+        }
+    }
+}
