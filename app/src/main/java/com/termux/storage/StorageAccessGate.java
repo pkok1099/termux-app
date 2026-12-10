@@ -102,7 +102,10 @@ public final class StorageAccessGate {
         for (File entry : entries) {
             try {
                 String target = entry.getCanonicalPath();
-                if (!isInsideHome(target) && !into.contains(target)) into.add(target);
+                // Only real storage volumes may become a consent/metadata scope. Accepting any
+                // target outside $HOME would let a user symlink (e.g. ~/usrlink -> $PREFIX/usr)
+                // become an approvable scope, which is the code-execution path we keep closed.
+                if (target.startsWith("/storage/") && !into.contains(target)) into.add(target);
             } catch (IOException ignored) {
                 // Skip entries that cannot be resolved.
             }
@@ -224,8 +227,13 @@ public final class StorageAccessGate {
             return deny(canonicalPath, operation, "signing certificate changed, permission revoked");
         }
 
+        // For CREATE the canonical path *is* the parent folder, so shifting it again would scope
+        // the grant to the grandparent and cover sibling folders the user never saw.
+        final String scopePath = operation == StorageAccessOperation.CREATE
+            ? canonicalPath : tokenPathFor(canonicalPath);
+
         long now = mClock.getAsLong();
-        if (mManager.consumeToken(packageName, uid, tokenPathFor(canonicalPath), now, operation)) return true;
+        if (mManager.consumeToken(packageName, uid, scopePath, now, operation)) return true;
 
         // A request that is still on screen is never retargeted: the user may be looking at file A
         // while this call is for file B, so B is refused silently and A stays pending.
@@ -243,7 +251,7 @@ public final class StorageAccessGate {
                 return deny(canonicalPath, operation, "consent cannot be shown");
             }
 
-            mPresenter.present(packageName, uid, tokenPathFor(canonicalPath), displayName, operation);
+            mPresenter.present(packageName, uid, scopePath, displayName, operation);
         }
         return deny(canonicalPath, operation, "consent requested");
     }
