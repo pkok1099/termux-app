@@ -15,6 +15,7 @@ public interface ConsentPresenter {
      * Posts the request notification. The gate has already denied the current call: whatever the
      * user answers applies to the next attempt.
      */
-    void present(@NonNull String packageName, int uid, @NonNull String documentId,
-                 @NonNull String displayName, @NonNull StorageAccessOperation operation);
+    void present(@NonNull String packageName, int uid, @NonNull String scopePath,
+                 @NonNull String requestedPath, @NonNull StorageAccessOperation operation,
+                 boolean folderScope);
 }

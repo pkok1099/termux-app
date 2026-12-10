@@ -251,7 +251,9 @@ public final class StorageAccessGate {
                 return deny(canonicalPath, operation, "consent cannot be shown");
             }
 
-            mPresenter.present(packageName, uid, scopePath, displayName, operation);
+            mPresenter.present(packageName, uid, scopePath, canonicalPath, operation,
+                mManager.getGranularity() == StorageAccessGranularity.FOLDER
+                    && operation != StorageAccessOperation.CREATE);
         }
         return deny(canonicalPath, operation, "consent requested");
     }
