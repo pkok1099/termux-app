@@ -21,6 +21,7 @@ import com.termux.storage.StorageAccessManager;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -37,6 +38,7 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
         Context context = getContext();
         if (context == null) return;
         mManager = StorageAccessManager.getInstance(context);
+        mManager.pruneMissingPackages(installedPackages(context));
 
         PreferenceScreen screen = getPreferenceManager().createPreferenceScreen(context);
         setPreferenceScreen(screen);
@@ -171,6 +173,8 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
             String packageName = info.packageName;
             if (packageName.equals(context.getPackageName())) continue;
             if (mManager.getAllowedCertificateDigest(packageName) != null) continue;
+            // The picker must never be permanently allowed: it acts for every app that uses it.
+            if (com.termux.storage.StorageAccessNotifier.isDocumentsUi(packageName)) continue;
             packages.add(packageName);
             labels.add(String.valueOf(packageManager.getApplicationLabel(info)));
         }
@@ -201,6 +205,14 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();
+    }
+
+    private Set<String> installedPackages(Context context) {
+        Set<String> packages = new HashSet<>();
+        for (ApplicationInfo info : context.getPackageManager().getInstalledApplications(0)) {
+            packages.add(info.packageName);
+        }
+        return packages;
     }
 
     private List<String> sorted(Set<String> values) {

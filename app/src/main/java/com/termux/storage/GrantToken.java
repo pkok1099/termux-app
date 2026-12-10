@@ -15,13 +15,16 @@ final class GrantToken {
     private final String mDocumentId;
     private final long mExpiresAt;
     private final boolean mSingleUse;
+    private final boolean mReadOnly;
     private final AtomicInteger mRemainingOpen;
 
-    GrantToken(String packageName, String documentId, long expiresAt, boolean singleUse) {
+    GrantToken(String packageName, String documentId, long expiresAt, boolean singleUse,
+               boolean readOnly) {
         mPackageName = packageName;
         mDocumentId = documentId;
         mExpiresAt = expiresAt;
         mSingleUse = singleUse;
+        mReadOnly = readOnly;
         // Single use means exactly one open; otherwise the token serves until it expires.
         mRemainingOpen = new AtomicInteger(singleUse ? 1 : Integer.MAX_VALUE);
     }
@@ -40,6 +43,14 @@ final class GrantToken {
 
     boolean isSingleUse() {
         return mSingleUse;
+    }
+
+    /**
+     * A grant for reading must never authorise writing: the user approved "open this file", not
+     * "replace or delete it".
+     */
+    boolean allows(StorageAccessOperation operation) {
+        return !mReadOnly || !operation.isWrite();
     }
 
     AtomicInteger remainingOpen() {

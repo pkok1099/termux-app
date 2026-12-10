@@ -73,6 +73,47 @@ public final class StorageAccessGate {
         return canonicalPath.equals(home) || canonicalPath.startsWith(home + File.separator);
     }
 
+    private static volatile java.util.List<String> sMetadataRoots;
+
+    /** Canonical targets of the symlinks directly inside {@code ~/storage}. */
+    @NonNull
+    private static java.util.List<String> metadataRoots() {
+        java.util.List<String> roots = sMetadataRoots;
+        if (roots != null) return roots;
+        java.util.List<String> computed = new java.util.ArrayList<>();
+        File storageDir = new File(TermuxConstants.TERMUX_HOME_DIR, "storage");
+        File[] entries = storageDir.listFiles();
+        if (entries != null) {
+            for (File entry : entries) {
+                try {
+                    computed.add(entry.getCanonicalPath());
+                } catch (IOException ignored) {
+                    // Skip entries that cannot be resolved.
+                }
+            }
+        }
+        sMetadataRoots = computed;
+        return computed;
+    }
+
+    /** Metadata (name, size, mime) is only exposed for $HOME and the storage targets. */
+    public static boolean isMetadataAllowed(@NonNull String canonicalPath) {
+        if (isInsideHome(canonicalPath)) return true;
+        for (String root : metadataRoots()) {
+            if (canonicalPath.equals(root) || canonicalPath.startsWith(root + File.separator)) return true;
+        }
+        return false;
+    }
+
+    /** Serialises the "nothing pending? then ask" decision per package. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object> sPackageLocks =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    @NonNull
+    private static Object lockFor(@NonNull String packageName) {
+        return sPackageLocks.computeIfAbsent(packageName, key -> new Object());
+    }
+
     @Nullable
     private static String canonicalHomePath() {
         String home = sCanonicalHomePath;
@@ -132,7 +173,9 @@ public final class StorageAccessGate {
             return deny(canonicalPath, operation, "package blocked");
         }
 
-        String approvedDigest = mManager.getAllowedCertificateDigest(packageName);
+        // STRICT promises "exactly one open", so a standing allow-list entry must not bypass it.
+        String approvedDigest = level == StorageAccessLevel.STRICT
+            ? null : mManager.getAllowedCertificateDigest(packageName);
         if (approvedDigest != null) {
             String currentDigest = mIdentity.certificateDigest(packageName);
             if (currentDigest != null && currentDigest.equals(approvedDigest)) return true;
@@ -142,7 +185,7 @@ public final class StorageAccessGate {
         }
 
         long now = mClock.getAsLong();
-        if (mManager.consumeToken(packageName, uid, canonicalPath, now)) return true;
+        if (mManager.consumeToken(packageName, uid, canonicalPath, now, operation)) return true;
 
         // A request that is still on screen is never retargeted: the user may be looking at file A
         // while this call is for file B, so B is refused silently and A stays pending.

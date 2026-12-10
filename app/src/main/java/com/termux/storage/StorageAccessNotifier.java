@@ -78,8 +78,10 @@ public final class StorageAccessNotifier implements ConsentPresenter {
                 .setDeleteIntent(dismissIntent(packageName, request.getRequestId()))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion())
-                .setContentIntent(contentIntent())
-                .setTimeoutAfter(10 * 60 * 1000L);
+                .setContentIntent(contentIntent());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setTimeoutAfter(10 * 60 * 1000L);
+            }
 
             builder.addAction(action("Izinkan sekali", ACTION_ALLOW_ONCE, packageName, request.getRequestId()));
             if (!documentsUi) {
@@ -109,11 +111,12 @@ public final class StorageAccessNotifier implements ConsentPresenter {
         intent.setAction(ACTION_DISMISSED);
         intent.putExtra(EXTRA_PACKAGE, packageName);
         intent.putExtra(EXTRA_REQUEST_ID, requestId);
-        return PendingIntent.getBroadcast(mContext, (packageName + "#dismissed").hashCode(), intent,
+        return PendingIntent.getBroadcast(mContext,
+            (packageName + "#dismissed#" + requestId).hashCode(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    static boolean isDocumentsUi(@NonNull String packageName) {
+    public static boolean isDocumentsUi(@NonNull String packageName) {
         return "com.google.android.documentsui".equals(packageName)
             || "com.android.documentsui".equals(packageName);
     }
@@ -126,9 +129,15 @@ public final class StorageAccessNotifier implements ConsentPresenter {
         // FLAG_IMMUTABLE is a compile time constant that older releases ignore, so no API branch
         // is needed; the receiver re-validates the request id against pending.<package> anyway.
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-        int requestCode = (packageName + "#" + action).hashCode();
+        // The request id is part of the request code: two different pending requests must never
+        // share a PendingIntent, or a tap on the visible file could act on the next one.
+        int requestCode = (packageName + "#" + action + "#" + requestId).hashCode();
         PendingIntent pendingIntent = PendingIntent.getBroadcast(mContext, requestCode, intent, flags);
-        return new Notification.Action.Builder(null, title, pendingIntent).build();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return new Notification.Action.Builder(null, title, pendingIntent).build();
+        }
+        //noinspection deprecation
+        return new Notification.Action.Builder(android.R.drawable.stat_sys_warning, title, pendingIntent).build();
     }
 
     /** Contents of a redacted public version so a file name does not appear on the lock screen. */
@@ -137,7 +146,8 @@ public final class StorageAccessNotifier implements ConsentPresenter {
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Akses penyimpanan diminta")
             .setContentText("Buka perangkat untuk melihat detail")
-            .setVisibility(Notification.VISIBILITY_PUBLIC);
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(contentIntent());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) builder.setChannelId(CHANNEL_ID);
         return builder.build();
     }

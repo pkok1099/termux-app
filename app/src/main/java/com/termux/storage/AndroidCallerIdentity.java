@@ -93,7 +93,13 @@ public final class AndroidCallerIdentity implements CallerIdentity {
             }
             java.util.Collections.sort(perSigner);
             MessageDigest combined = MessageDigest.getInstance("SHA-256");
-            return toHex(combined.digest(String.join(",", perSigner).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            // String.join() is API 26; concatenating by hand keeps this working on 24/25.
+            StringBuilder joined = new StringBuilder();
+            for (int i = 0; i < perSigner.size(); i++) {
+                if (i > 0) joined.append(',');
+                joined.append(perSigner.get(i));
+            }
+            return toHex(combined.digest(joined.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         } catch (Throwable t) {
             return null;
         }
