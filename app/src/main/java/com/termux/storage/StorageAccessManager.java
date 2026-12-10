@@ -31,7 +31,6 @@ public final class StorageAccessManager {
     static final long GRANT_WINDOW_MS = 60_000L;
     static final int DENY_LIMIT = 3;
     static final long DENY_WINDOW_MS = 60_000L;
-    static final long DENY_COOLDOWN_MS = 30_000L;
 
     private static final String KEY_LEVEL = "level";
     private static final String PREFIX_ALLOW = "allow.";
@@ -39,7 +38,6 @@ public final class StorageAccessManager {
     private static final String PREFIX_BLOCKED = "blocked.";
     private static final String PREFIX_DENY_COUNT = "deny_count.";
     private static final String PREFIX_DENY_WINDOW = "deny_window.";
-    private static final String PREFIX_COOLDOWN = "cooldown_until.";
     private static final String PREFIX_PENDING = "pending.";
     private static final String KEY_SEPARATOR = "\u0000";
 
@@ -73,6 +71,11 @@ public final class StorageAccessManager {
 
     @NonNull
     public StorageAccessLevel getLevel() {
+        // The consent channel needs API 24+ (NotificationManagerCompat); below that the feature
+        // must behave exactly like OFF instead of denying silently with no way to approve.
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+            return StorageAccessLevel.OFF;
+        }
         try {
             int value = mPreferences.getInt(KEY_LEVEL, StorageAccessLevel.OFF.getValue());
             return StorageAccessLevel.fromValue(value);
@@ -100,13 +103,18 @@ public final class StorageAccessManager {
     }
 
     public void allowPackage(@NonNull String packageName, @Nullable String certificateDigest, int uid) {
+        if (StorageAccessNotifier.isDocumentsUi(packageName)) {
+            // The picker calls the provider on behalf of every app, so a permanent grant to it
+            // would be a permanent grant to all of them.
+            Log.w(LOG_TAG, "refusing to allow DocumentsUI permanently: " + packageName);
+            return;
+        }
         SharedPreferences.Editor editor = mPreferences.edit();
         editor.putString(PREFIX_ALLOW + packageName, certificateDigest == null ? "" : certificateDigest);
         editor.putInt(PREFIX_ALLOW_UID + packageName, uid);
         editor.remove(PREFIX_BLOCKED + packageName);
         editor.remove(PREFIX_DENY_COUNT + packageName);
         editor.remove(PREFIX_DENY_WINDOW + packageName);
-        editor.remove(PREFIX_COOLDOWN + packageName);
         editor.apply();
     }
 
@@ -144,7 +152,6 @@ public final class StorageAccessManager {
             .remove(PREFIX_BLOCKED + packageName)
             .remove(PREFIX_DENY_COUNT + packageName)
             .remove(PREFIX_DENY_WINDOW + packageName)
-            .remove(PREFIX_COOLDOWN + packageName)
             .apply();
     }
 
@@ -178,7 +185,6 @@ public final class StorageAccessManager {
             editor.remove(PREFIX_ALLOW_UID + packageName);
             editor.remove(PREFIX_DENY_COUNT + packageName);
             editor.remove(PREFIX_DENY_WINDOW + packageName);
-            editor.remove(PREFIX_COOLDOWN + packageName);
             editor.remove(PREFIX_PENDING + packageName);
         }
         if (editor != null) editor.apply();
@@ -194,8 +200,9 @@ public final class StorageAccessManager {
 
     @NonNull
     public GrantToken grantToken(@NonNull String packageName, int uid, @NonNull String documentId,
-                                 long now, boolean singleUse) {
-        GrantToken token = new GrantToken(packageName, documentId, now + GRANT_WINDOW_MS, singleUse);
+                                 long now, boolean singleUse, boolean readOnly) {
+        GrantToken token = new GrantToken(packageName, documentId, now + GRANT_WINDOW_MS, singleUse,
+            readOnly);
         mTokens.put(tokenKey(packageName, uid, documentId), token);
         return token;
     }
@@ -204,10 +211,12 @@ public final class StorageAccessManager {
      * Spends a grant. Single use grants are decremented with a CAS loop and removed with a
      * compare-and-remove, so two binder threads cannot spend the same last open.
      */
-    public boolean consumeToken(@NonNull String packageName, int uid, @NonNull String documentId, long now) {
+    public boolean consumeToken(@NonNull String packageName, int uid, @NonNull String documentId,
+                                long now, @NonNull StorageAccessOperation operation) {
         String key = tokenKey(packageName, uid, documentId);
         GrantToken token = mTokens.get(key);
         if (token == null) return false;
+        if (!token.allows(operation)) return false;
         if (token.isExpired(now)) {
             mTokens.remove(key, token);
             return false;
@@ -255,12 +264,9 @@ public final class StorageAccessManager {
                 editor.putLong(PREFIX_BLOCKED + packageName, now);
                 editor.remove(PREFIX_DENY_COUNT + packageName);
                 editor.remove(PREFIX_DENY_WINDOW + packageName);
-                editor.remove(PREFIX_COOLDOWN + packageName);
-            } else {
+                    } else {
                 editor.putInt(PREFIX_DENY_COUNT + packageName, count);
                 editor.putLong(PREFIX_DENY_WINDOW + packageName, windowStart);
-                // A short silence after a denial, so a retrying app cannot spam the notification.
-                editor.putLong(PREFIX_COOLDOWN + packageName, now + DENY_COOLDOWN_MS);
             }
             editor.apply();
             return blocked;
@@ -272,13 +278,8 @@ public final class StorageAccessManager {
             mPreferences.edit()
                 .remove(PREFIX_DENY_COUNT + packageName)
                 .remove(PREFIX_DENY_WINDOW + packageName)
-                .remove(PREFIX_COOLDOWN + packageName)
                 .apply();
         }
-    }
-
-    public long getCooldownUntil(@NonNull String packageName) {
-        return mPreferences.getLong(PREFIX_COOLDOWN + packageName, 0L);
     }
 
     int denyCount(@NonNull String packageName) {

@@ -45,7 +45,12 @@ public final class StorageAccessActionReceiver extends BroadcastReceiver {
             Log.i(LOG_TAG, "ignoring stale action " + action + " for " + packageName);
             return;
         }
-
+        if (pending.isExpired(System.currentTimeMillis())) {
+            Log.i(LOG_TAG, "ignoring expired action " + action + " for " + packageName);
+            manager.clearPending(packageName);
+            cancel(context, packageName);
+            return;
+        }
         StorageAccessLevel level = manager.getLevel();
         if (level == StorageAccessLevel.OFF) {
             manager.clearPending(packageName);
@@ -66,8 +71,10 @@ public final class StorageAccessActionReceiver extends BroadcastReceiver {
         String currentDigest = new AndroidCallerIdentity(context, currentUid, packageName)
             .certificateDigest(packageName);
         String notifiedDigest = pending.getCertificateDigest();
-        if (notifiedDigest != null && !notifiedDigest.isEmpty() && currentDigest != null
-            && !notifiedDigest.equals(currentDigest)) {
+        // No digest on either side means we cannot prove it is the same app: refuse rather than
+        // hand out a grant to whatever now owns that package name.
+        if (notifiedDigest == null || notifiedDigest.isEmpty()
+            || currentDigest == null || !notifiedDigest.equals(currentDigest)) {
             Log.i(LOG_TAG, "signing certificate changed for " + packageName + ", ignoring action");
             manager.clearPending(packageName);
             cancel(context, packageName);
@@ -81,7 +88,7 @@ public final class StorageAccessActionReceiver extends BroadcastReceiver {
 
             case StorageAccessNotifier.ACTION_ALLOW_ONCE:
                 manager.grantToken(packageName, currentUid, pending.getDocumentId(),
-                    System.currentTimeMillis(), level.isSingleUse());
+                    System.currentTimeMillis(), level.isSingleUse(), !pending.getOperation().isWrite());
                 manager.resetDenials(packageName);
                 manager.clearPending(packageName);
                 cancel(context, packageName);

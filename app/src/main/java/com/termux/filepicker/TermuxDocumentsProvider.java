@@ -116,8 +116,13 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException {
         final MatrixCursor result = new MatrixCursor(projection != null ? projection : DEFAULT_DOCUMENT_PROJECTION);
         final File parent = resolveForMetadata(parentDocumentId);
-        for (File file : parent.listFiles()) {
-            includeFile(result, file);
+        // listFiles() returns null for a non-directory or unreadable path, and this path can now be
+        // any file in shared storage, so a null array must not crash the provider process.
+        final File[] children = parent.listFiles();
+        if (children != null) {
+            for (File file : children) {
+                includeFile(result, file);
+            }
         }
         return result;
     }
@@ -318,8 +323,13 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      */
     private File resolveForMetadata(String documentId) throws FileNotFoundException {
         final File file = resolveDocument(documentId);
-        if (!StorageAccessGate.isInsideHome(file.getAbsolutePath()) && !isFeatureEnabled()) {
-            throw new FileNotFoundException(file.getAbsolutePath() + " not under " + BASE_DIR.getAbsolutePath());
+        final String canonicalPath = file.getAbsolutePath();
+        if (StorageAccessGate.isInsideHome(canonicalPath)) return file;
+        // Outside $HOME, metadata is only exposed for the storage the feature is about, and only
+        // while the feature is on: otherwise it would be a name/size/MIME oracle over any path
+        // the Termux uid can stat.
+        if (!isFeatureEnabled() || !StorageAccessGate.isMetadataAllowed(canonicalPath)) {
+            throw new FileNotFoundException(canonicalPath + " not under " + BASE_DIR.getAbsolutePath());
         }
         return file;
     }
@@ -342,8 +352,9 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     /** {@code openDocument} modes: anything containing "w" writes. Unknown modes fail closed. */
     static boolean isWriteMode(String mode) {
-        if (mode == null || mode.isEmpty()) return true;
-        return mode.contains("w");
+        // Only the two documented read modes are reads; anything else (including modes added in a
+        // future platform release) is treated as a write.
+        return !("r".equals(mode) || "rt".equals(mode));
     }
 
     private static String getMimeType(File file) {

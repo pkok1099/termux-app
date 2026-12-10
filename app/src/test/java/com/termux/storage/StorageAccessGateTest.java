@@ -86,7 +86,7 @@ public class StorageAccessGateTest {
     @Test
     public void strictTokenIsSpentByOneOpen() {
         mManager.setLevel(StorageAccessLevel.STRICT);
-        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), true);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), true, true);
 
         Assert.assertTrue("first open", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
         Assert.assertFalse("second open", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
@@ -95,7 +95,7 @@ public class StorageAccessGateTest {
     @Test
     public void mediumTokenSurvivesRepeatedOpensButExpiresAfterSixtySeconds() {
         mManager.setLevel(StorageAccessLevel.MEDIUM);
-        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false, true);
 
         Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
         Assert.assertTrue("second open allowed in the window", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
@@ -106,10 +106,43 @@ public class StorageAccessGateTest {
         Assert.assertEquals("expired grant asks again", 1, mPresenter.requests.size());
     }
 
+    /** Regression: a grant the user gave for "read" must never authorise write or delete. */
+    @Test
+    public void mediumReadTokenDoesNotAuthorizeWriteOrDelete() {
+        mManager.setLevel(StorageAccessLevel.MEDIUM);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false, true);
+
+        Assert.assertTrue(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertFalse("a read grant must not allow create",
+            mGate.allowAccess(mOutside, StorageAccessOperation.CREATE));
+        Assert.assertFalse("a read grant must not allow delete",
+            mGate.allowAccess(mOutside, StorageAccessOperation.DELETE));
+    }
+
+    /** Regression: STRICT promises exactly one open, so a standing allow entry cannot bypass it. */
+    @Test
+    public void strictIgnoresTheAllowList() {
+        mManager.setLevel(StorageAccessLevel.STRICT);
+        mManager.allowPackage(PKG, DIGEST, UID);
+
+        mPresenter.requests.clear();
+        Assert.assertFalse("allow-list must not grant in STRICT",
+            mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals("STRICT asks the user instead", 1, mPresenter.requests.size());
+    }
+
+    /** DocumentsUI acts for every app, so it can never be allowed permanently. */
+    @Test
+    public void documentsUiCannotBeAllowedPermanently() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mManager.allowPackage("com.google.android.documentsui", DIGEST, UID);
+        Assert.assertNull(mManager.getAllowedCertificateDigest("com.google.android.documentsui"));
+    }
+
     @Test
     public void blockedPackageIsDeniedEvenWithALiveToken() {
         mManager.setLevel(StorageAccessLevel.LOW);
-        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false, true);
         mManager.blockPackage(PKG, mClock.get());
 
         Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
