@@ -221,4 +221,31 @@ public class OperatingSystemControlTest extends TerminalTestCase {
 		assertEnteringStringGivesResponse("\033]10;?\033\\", "\033]10;rgb:abab/cdcd/0000\033\\");
 	}
 
+
+	/** Malformed OSC 104 input must never throw: this path has killed the app before. */
+	public void testMalformedOsc104DoesNotCrash() throws Exception {
+		withTerminalSized(10, 10);
+
+		String[] malformed = {
+			"\033]104;1;\007",     // trailing separator, empty last field
+			"\033]104;;\007",      // empty fields
+			"\033]104;99999\007",  // index past the palette
+			"\033]104;1;abc\007",  // non numeric
+			"\033]104;\007",       // separator and nothing else
+			"\033]1337\007",       // OSC 1337 with no arguments at all
+		};
+
+		for (String sequence : malformed) {
+			try {
+				enterString(sequence);
+			} catch (RuntimeException e) {
+				fail("parser threw " + e.getClass().getName() + " for malformed OSC input");
+			}
+		}
+
+		// The parser must still be in sync afterwards.
+		enterString("\033]0;still-alive\007");
+		assertEquals("still-alive", mTerminal.getTitle());
+	}
+
 }
