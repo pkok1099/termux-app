@@ -28,6 +28,7 @@ public final class StorageAccessManager {
 
     static final String PREFS_NAME = "storage_access";
 
+    /** Default grant window; the user can change it from settings. */
     static final long GRANT_WINDOW_MS = 60_000L;
     static final int DENY_LIMIT = 3;
     static final long DENY_WINDOW_MS = 60_000L;
@@ -39,6 +40,8 @@ public final class StorageAccessManager {
     private static final String PREFIX_DENY_COUNT = "deny_count.";
     private static final String PREFIX_DENY_WINDOW = "deny_window.";
     private static final String PREFIX_PENDING = "pending.";
+    private static final String KEY_GRANULARITY = "granularity";
+    private static final String KEY_GRANT_WINDOW_MS = "grant_window_ms";
     private static final String KEY_SEPARATOR = "\u0000";
 
     private static volatile StorageAccessManager sInstance;
@@ -88,6 +91,34 @@ public final class StorageAccessManager {
 
     public void setLevel(@NonNull StorageAccessLevel level) {
         mPreferences.edit().putInt(KEY_LEVEL, level.getValue()).apply();
+    }
+
+    @NonNull
+    public StorageAccessGranularity getGranularity() {
+        try {
+            return StorageAccessGranularity.fromValue(
+                mPreferences.getInt(KEY_GRANULARITY, StorageAccessGranularity.FILE.getValue()));
+        } catch (Throwable t) {
+            return StorageAccessGranularity.FILE;
+        }
+    }
+
+    public void setGranularity(@NonNull StorageAccessGranularity granularity) {
+        mPreferences.edit().putInt(KEY_GRANULARITY, granularity.getValue()).apply();
+    }
+
+    /** How long an "allow once" grant stays usable (30 s, 60 s or 5 min). */
+    public long getGrantWindowMs() {
+        try {
+            long value = mPreferences.getLong(KEY_GRANT_WINDOW_MS, GRANT_WINDOW_MS);
+            return value >= 10_000L && value <= 3_600_000L ? value : GRANT_WINDOW_MS;
+        } catch (Throwable t) {
+            return GRANT_WINDOW_MS;
+        }
+    }
+
+    public void setGrantWindowMs(long windowMs) {
+        mPreferences.edit().putLong(KEY_GRANT_WINDOW_MS, windowMs).apply();
     }
 
     // ------------------------------------------------------------------ allow / block lists
@@ -201,7 +232,7 @@ public final class StorageAccessManager {
     @NonNull
     public GrantToken grantToken(@NonNull String packageName, int uid, @NonNull String documentId,
                                  long now, boolean singleUse, boolean readOnly) {
-        GrantToken token = new GrantToken(packageName, documentId, now + GRANT_WINDOW_MS, singleUse,
+        GrantToken token = new GrantToken(packageName, documentId, now + getGrantWindowMs(), singleUse,
             readOnly);
         mTokens.put(tokenKey(packageName, uid, documentId), token);
         return token;
