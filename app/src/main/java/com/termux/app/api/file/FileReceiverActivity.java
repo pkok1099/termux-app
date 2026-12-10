@@ -1,5 +1,6 @@
 package com.termux.app.api.file;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -69,6 +70,17 @@ public class FileReceiverActivity extends AppCompatActivity {
         final String action = intent.getAction();
         final String type = intent.getType();
         final String scheme = intent.getScheme();
+
+        // Both exported aliases (FileShareReceiverActivity and FileViewReceiverActivity) forward to
+        // this activity, and disabling one of them only disables that alias component, so an
+        // explicit intent addressed to the alias that is still enabled can ask for the behaviour the
+        // user turned off. The action that the intent asks for decides which property applies, not
+        // the alias component it was delivered through.
+        if (isStoppedByDisabledReceiverProperty(intent)) {
+            Logger.logVerbose(LOG_TAG, "Ignoring intent delivered through a receiver the user disabled");
+            finish();
+            return;
+        }
 
         Logger.logVerbose(LOG_TAG, "Intent Received:\n" + IntentUtils.getIntentString(intent));
 
@@ -213,6 +225,19 @@ public class FileReceiverActivity extends AppCompatActivity {
 
         try {
             final File outFile = new File(receiveDir, attachmentFileName);
+
+            // The name comes from the sending app (Intent.EXTRA_TITLE/EXTRA_SUBJECT, the content
+            // provider's DISPLAY_NAME or the URI basename) and may contain path separators, be
+            // absolute or be "..", so make sure the resolved file still lives directly inside
+            // `receiveDir` before anything is written to it (.bashrc, bin/* or ~/.termux/ would
+            // otherwise be writable by any app that can start the share alias).
+            final String canonicalReceiveDirPath = receiveDir.getCanonicalPath();
+            final String canonicalOutFilePath = outFile.getCanonicalPath();
+            if (!canonicalOutFilePath.startsWith(canonicalReceiveDirPath + File.separator)) {
+                showErrorDialogAndQuit("Invalid file name: " + attachmentFileName);
+                return null;
+            }
+
             try (FileOutputStream f = new FileOutputStream(outFile)) {
                 byte[] buffer = new byte[4096];
                 int readBytes;
@@ -247,6 +272,39 @@ public class FileReceiverActivity extends AppCompatActivity {
         executeIntent.putExtra(TERMUX_SERVICE.EXTRA_ARGUMENTS, new String[]{url});
         startService(executeIntent);
         finish();
+    }
+
+    /**
+     * Check whether the intent asks for a capability the user disabled.
+     *
+     * <p>Disabling a receiver is implemented by disabling its alias component only, and an explicit
+     * intent addressed to the alias that is still enabled is delivered even while it asks for the
+     * other (disabled) behaviour. The <b>action</b> therefore decides which property applies, and an
+     * intent whose action does not match the alias that delivered it is rejected as well.</p>
+     *
+     * <p>Fails closed when the properties are unavailable: without them the user's choice cannot be
+     * honoured.</p>
+     */
+    private static boolean isStoppedByDisabledReceiverProperty(@NonNull Intent intent) {
+        TermuxAppSharedProperties properties = TermuxAppSharedProperties.getProperties();
+        if (properties == null) return true;
+
+        final boolean isSendAction = Intent.ACTION_SEND.equals(intent.getAction());
+
+        if (isSendAction ? properties.isFileShareReceiverDisabled()
+                         : properties.isFileViewReceiverDisabled())
+            return true;
+
+        ComponentName component = intent.getComponent();
+        if (component != null) {
+            String className = component.getClassName();
+            if (TERMUX_APP.FILE_SHARE_RECEIVER_ACTIVITY_CLASS_NAME.equals(className) && !isSendAction)
+                return true;
+            if (TERMUX_APP.FILE_VIEW_RECEIVER_ACTIVITY_CLASS_NAME.equals(className) && isSendAction)
+                return true;
+        }
+
+        return false;
     }
 
     /**

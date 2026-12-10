@@ -117,11 +117,35 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public String createDocument(String parentDocumentId, String mimeType, String displayName) throws FileNotFoundException {
-        File newFile = new File(parentDocumentId, displayName);
+        // The display name is chosen by the client, so it must be a single name inside the granted
+        // parent: "..", a path separator or an absolute name would otherwise create files anywhere
+        // the Termux uid can write, e.g. in $PREFIX/bin which gives code execution inside Termux.
+        if (displayName == null || displayName.isEmpty() || ".".equals(displayName) ||
+            "..".equals(displayName) || displayName.contains("/") || displayName.contains("\\")) {
+            throw new FileNotFoundException("Invalid document name '" + displayName + "'");
+        }
+
+        // Resolving the parent through getFileForDocId() also applies its $HOME confinement.
+        final File parentFile = getFileForDocId(parentDocumentId);
+        if (!parentFile.isDirectory()) {
+            throw new FileNotFoundException(parentFile.getAbsolutePath() + " is not a directory");
+        }
+
+        File newFile = new File(parentFile, displayName);
         int noConflictId = 2;
         while (newFile.exists()) {
-            newFile = new File(parentDocumentId, displayName + " (" + noConflictId++ + ")");
+            newFile = new File(parentFile, displayName + " (" + noConflictId++ + ")");
         }
+
+        try {
+            final String canonicalParentPath = parentFile.getCanonicalPath();
+            if (!newFile.getCanonicalPath().startsWith(canonicalParentPath + File.separator)) {
+                throw new FileNotFoundException("Invalid document name '" + displayName + "'");
+            }
+        } catch (IOException e) {
+            throw new FileNotFoundException("Cannot resolve document name '" + displayName + "'");
+        }
+
         try {
             boolean succeeded;
             if (Document.MIME_TYPE_DIR.equals(mimeType)) {
@@ -191,7 +215,19 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
 
     @Override
     public boolean isChildDocument(String parentDocumentId, String documentId) {
-        return documentId.startsWith(parentDocumentId);
+        // Containment has to be decided on canonical paths with a separator boundary: a raw
+        // startsWith() also reports ".../home/a" as the parent of ".../home/abc" and ignores ".."
+        // segments and symlinks, so a tree-granted app could name a document outside its tree.
+        try {
+            final String canonicalParentPath = new File(parentDocumentId).getCanonicalPath();
+            final String canonicalDocumentPath = new File(documentId).getCanonicalPath();
+            // A tree document is a member of its own tree (DocumentsProvider.enforceTree() asks
+            // about the granted tree itself as well), so equality counts as contained.
+            if (canonicalDocumentPath.equals(canonicalParentPath)) return true;
+            return canonicalDocumentPath.startsWith(canonicalParentPath + File.separator);
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /**
@@ -208,9 +244,30 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      * Get the file given a document id (the reverse of {@link #getDocIdForFile(File)}).
      */
     private static File getFileForDocId(String docId) throws FileNotFoundException {
-        final File f = new File(docId);
-        if (!f.exists()) throw new FileNotFoundException(f.getAbsolutePath() + " not found");
-        return f;
+        final File file = new File(docId);
+        if (!file.exists()) throw new FileNotFoundException(file.getAbsolutePath() + " not found");
+
+        // A document id is an absolute path supplied by the client, so it must be resolved and
+        // confined to $HOME before it is handed to any caller: otherwise an app holding a grant on
+        // one folder can read, overwrite or delete any file the Termux uid can reach (including
+        // ~/storage/* symlink targets) by using ".." in the id.
+        final String canonicalBaseDirPath;
+        final String canonicalFilePath;
+        try {
+            canonicalBaseDirPath = BASE_DIR.getCanonicalPath();
+            canonicalFilePath = file.getCanonicalPath();
+        } catch (IOException e) {
+            throw new FileNotFoundException(file.getAbsolutePath() + " cannot be resolved");
+        }
+
+        if (!canonicalFilePath.equals(canonicalBaseDirPath) &&
+            !canonicalFilePath.startsWith(canonicalBaseDirPath + File.separator)) {
+            throw new FileNotFoundException(file.getAbsolutePath() + " not under " + BASE_DIR.getAbsolutePath());
+        }
+
+        // Return the resolved path: the caller must open exactly the path that was checked, not the
+        // un-resolved one, which could be swapped between the check and the open (TOCTOU).
+        return new File(canonicalFilePath);
     }
 
     private static String getMimeType(File file) {

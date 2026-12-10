@@ -2866,19 +2866,28 @@ public final class TerminalEmulator {
                     mSession.onColorsChanged();
                 } else {
                     int lastIndex = 0;
-                    for (int charIndex = 0; ; charIndex++) {
+                    // Iterate up to and including the end index so that a trailing ';' (or a
+                    // parameter without any ';') cannot make the parser read past the end of the
+                    // string: this handler must consume every parameter exactly once and survive
+                    // malformed output, otherwise a short sequence kills the session thread.
+                    for (int charIndex = 0; charIndex <= textParameter.length(); charIndex++) {
                         boolean endOfInput = charIndex == textParameter.length();
                         if (endOfInput || textParameter.charAt(charIndex) == ';') {
-                            try {
-                                int colorToReset = Integer.parseInt(textParameter.substring(lastIndex, charIndex));
-                                mColors.reset(colorToReset);
-                                mSession.onColorsChanged();
-                                if (endOfInput) break;
-                                charIndex++;
-                                lastIndex = charIndex;
-                            } catch (NumberFormatException e) {
-                                // Ignore.
+                            if (charIndex > lastIndex) {
+                                try {
+                                    int colorToReset = Integer.parseInt(textParameter.substring(lastIndex, charIndex));
+                                    // The index is taken from untrusted terminal output: an out of
+                                    // range value would throw from TerminalColors.reset() and kill
+                                    // the session handler thread, so ignore it like OSC 4 does.
+                                    if (colorToReset >= 0 && colorToReset < TextStyle.NUM_INDEXED_COLORS) {
+                                        mColors.reset(colorToReset);
+                                        mSession.onColorsChanged();
+                                    }
+                                } catch (NumberFormatException e) {
+                                    // Ignore an invalid number.
+                                }
                             }
+                            lastIndex = charIndex + 1;
                         }
                     }
                 }
