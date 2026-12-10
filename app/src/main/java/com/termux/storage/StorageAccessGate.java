@@ -34,15 +34,44 @@ public final class StorageAccessGate {
     private final ConsentPresenter mPresenter;
     private final CallerIdentity mIdentity;
     private final LongSupplier mClock;
+    /** Set only when a scope was passed in; production reads it from the device, lazily. */
+    @Nullable private final String mHomePathOverride;
+    @Nullable private final java.util.List<String> mStorageRootsOverride;
 
     private static volatile String sCanonicalHomePath;
 
     public StorageAccessGate(@NonNull StorageAccessManager manager, @NonNull ConsentPresenter presenter,
                              @NonNull CallerIdentity identity, @NonNull LongSupplier clock) {
+        this(manager, presenter, identity, clock, null, null);
+    }
+
+    /**
+     * Constructor with an explicit scope. Production reads the scope from the device lazily: the
+     * home directory and the canonical targets of the {@code ~/storage} symlinks. This overload
+     * lets a test hand in a temporary tree instead, because neither path can be relied on when the
+     * process is not running on the phone (there is no {@code ~/storage} to scan, and $HOME is not
+     * writable).
+     */
+    public StorageAccessGate(@NonNull StorageAccessManager manager, @NonNull ConsentPresenter presenter,
+                             @NonNull CallerIdentity identity, @NonNull LongSupplier clock,
+                             @Nullable String homePath,
+                             @Nullable java.util.List<String> storageRoots) {
         mManager = manager;
         mPresenter = presenter;
         mIdentity = identity;
         mClock = clock;
+        mHomePathOverride = homePath;
+        mStorageRootsOverride = storageRoots;
+    }
+
+    @Nullable
+    private String homePath() {
+        return mHomePathOverride != null ? mHomePathOverride : canonicalHomePath();
+    }
+
+    @NonNull
+    private java.util.List<String> storageRoots() {
+        return mStorageRootsOverride != null ? mStorageRootsOverride : metadataRoots();
     }
 
     @NonNull
@@ -139,8 +168,13 @@ public final class StorageAccessGate {
 
     /** True when the path is inside a storage volume the feature is allowed to talk about. */
     static boolean isSharedStorage(@NonNull String canonicalPath) {
+        return isSharedStorage(canonicalPath, metadataRoots());
+    }
+
+    static boolean isSharedStorage(@NonNull String canonicalPath,
+                                   @NonNull java.util.List<String> storageRoots) {
         if (canonicalPath.startsWith("/storage/")) return true;
-        for (String root : metadataRoots()) {
+        for (String root : storageRoots) {
             if (isUnder(root, canonicalPath)) return true;
         }
         return false;
@@ -193,7 +227,7 @@ public final class StorageAccessGate {
 
     private boolean decide(@NonNull String canonicalPath, @NonNull String displayName,
                            @NonNull StorageAccessOperation operation) {
-        if (isInsideHome(canonicalPath)) return true;
+        if (isUnder(homePath(), canonicalPath)) return true;
 
         // The OFF invariant comes first: at that level the behaviour must be identical to the
         // audited patch, which denies every caller - including Termux itself.
@@ -206,7 +240,7 @@ public final class StorageAccessGate {
         // Only shared storage is in scope for consent. $PREFIX, /data/local/tmp or another app's
         // data stay denied silently: a consent screen for those would be meaningless (and writing
         // to $PREFIX is code execution, not a file permission).
-        if (!isSharedStorage(canonicalPath)) {
+        if (!isSharedStorage(canonicalPath, storageRoots())) {
             return deny(canonicalPath, operation, "not shared storage, out of scope");
         }
 

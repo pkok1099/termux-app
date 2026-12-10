@@ -247,7 +247,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             // usable, and it would walk the whole shared storage.
             boolean isInsideHome;
             try {
-                isInsideHome = StorageAccessGate.isInsideHome(file.getCanonicalPath());
+                isInsideHome = isInsideHome(file.getCanonicalPath());
             } catch (IOException e) {
                 isInsideHome = true;
             }
@@ -340,17 +340,31 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     }
 
     /**
+     * Whether the (canonical) path is inside $HOME, i.e. needs no permission at all. Overridden in
+     * tests: the tree under test is a temporary directory, because $HOME is not writable on a
+     * machine that is not the phone.
+     */
+    protected boolean isInsideHome(@NonNull String canonicalPath) {
+        return StorageAccessGate.isInsideHome(canonicalPath);
+    }
+
+    /** Whether metadata may be disclosed for this canonical path. Overridden in tests. */
+    protected boolean isMetadataAllowed(@NonNull String canonicalPath) {
+        return StorageAccessGate.isMetadataAllowed(canonicalPath);
+    }
+
+    /**
      * Metadata (listing, mime type) for a document. Paths outside $HOME stay hidden while the
      * feature is off, which keeps the behaviour identical to the audited patch.
      */
     private File resolveForMetadata(String documentId) throws FileNotFoundException {
         final File file = resolveDocument(documentId);
         final String canonicalPath = file.getAbsolutePath();
-        if (StorageAccessGate.isInsideHome(canonicalPath)) return file;
+        if (isInsideHome(canonicalPath)) return file;
         // Outside $HOME, metadata is only exposed for the storage the feature is about, and only
         // while the feature is on: otherwise it would be a name/size/MIME oracle over any path
         // the Termux uid can stat.
-        if (!isFeatureEnabled() || !StorageAccessGate.isMetadataAllowed(canonicalPath)) {
+        if (!isFeatureEnabled() || !isMetadataAllowed(canonicalPath)) {
             throw new FileNotFoundException(canonicalPath + " not under " + BASE_DIR.getAbsolutePath());
         }
         return file;
