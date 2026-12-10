@@ -228,6 +228,55 @@ public class StorageAccessGateTest {
     }
 
     @Test
+    public void lockdownDeniesAnAllowedPackageAndAsksNothing() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mManager.allowPackage(PKG, DIGEST, UID);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false, true);
+        mManager.setLevel(StorageAccessLevel.LOCKDOWN);
+
+        mPresenter.requests.clear();
+        Assert.assertFalse("allow list must be ignored",
+            mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertFalse("a live token must be ignored too",
+            mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals("no notification during lockdown", 0, mPresenter.requests.size());
+    }
+
+    @Test
+    public void folderGranularityCoversTheFolderAndSaysSo() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mManager.setGranularity(StorageAccessGranularity.FOLDER);
+        File sibling = new File("/storage/emulated/0/Download/other.mp3");
+
+        Assert.assertFalse(mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals(1, mPresenter.requests.size());
+        Assert.assertTrue("the user is told the grant covers the folder",
+            mManager.getPending(PKG).isFolderScope());
+
+        // The grant the user gave keys on the folder, so a sibling open is covered.
+        mManager.grantToken(PKG, UID, mOutside.getParentFile().getAbsolutePath(), mClock.get(), false, true);
+        Assert.assertTrue(mGate.allowAccess(sibling, StorageAccessOperation.READ));
+    }
+
+    @Test
+    public void grantWindowSettingIsHonoured() {
+        mManager.setLevel(StorageAccessLevel.LOW);
+        mManager.setGrantWindowMs(30_000L);
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false, true);
+
+        mClock.addAndGet(29_000L);
+        Assert.assertTrue("still inside the 30 s window",
+            mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+
+        mManager.clearGrants();
+        mManager.grantToken(PKG, UID, mOutside.getAbsolutePath(), mClock.get(), false, true);
+        mClock.addAndGet(30_001L);
+        mPresenter.requests.clear();
+        Assert.assertFalse("expired after 30 s", mGate.allowAccess(mOutside, StorageAccessOperation.READ));
+        Assert.assertEquals(1, mPresenter.requests.size());
+    }
+
+    @Test
     public void documentIdPredicateRejectsTraversal() {
         Assert.assertFalse(StorageAccessGate.isValidDocumentId("../etc/passwd"));
         Assert.assertFalse(StorageAccessGate.isValidDocumentId("/data/../etc/passwd"));
@@ -266,11 +315,12 @@ public class StorageAccessGateTest {
 
         @Override public boolean canPresent() { return canPresent; }
 
-        @Override public void present(String packageName, int uid, String documentId,
-                                      String displayName, StorageAccessOperation operation) {
-            requests.add(documentId);
-            manager.setPending(packageName,
-                PendingRequest.create("req-" + requests.size(), operation, documentId, displayName, "digest-a"));
+        @Override public void present(String packageName, int uid, String scopePath,
+                                      String requestedPath, StorageAccessOperation operation,
+                                      boolean folderScope) {
+            requests.add(scopePath);
+            manager.setPending(packageName, PendingRequest.create("req-" + requests.size(),
+                operation, scopePath, requestedPath, folderScope, "digest-a"));
         }
     }
 }

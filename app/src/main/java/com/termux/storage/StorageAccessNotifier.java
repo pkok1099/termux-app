@@ -54,12 +54,13 @@ public final class StorageAccessNotifier implements ConsentPresenter {
     }
 
     @Override
-    public void present(@NonNull String packageName, int uid, @NonNull String documentId,
-                        @NonNull String displayName, @NonNull StorageAccessOperation operation) {
+    public void present(@NonNull String packageName, int uid, @NonNull String scopePath,
+                        @NonNull String requestedPath, @NonNull StorageAccessOperation operation,
+                        boolean folderScope) {
         try {
             AndroidCallerIdentity identity = new AndroidCallerIdentity(mContext, uid, packageName);
             PendingRequest request = PendingRequest.create(StorageAccessGate.newRequestId(),
-                operation, documentId, displayName, identity.certificateDigest(packageName));
+                operation, scopePath, requestedPath, folderScope, identity.certificateDigest(packageName));
             mManager.setPending(packageName, request);
 
             String appLabel = label(packageName);
@@ -71,7 +72,11 @@ public final class StorageAccessNotifier implements ConsentPresenter {
                 .setContentText(appLabel + " (" + packageName + ") ingin " + operation.getLabel())
                 .setStyle(new Notification.BigTextStyle().bigText(
                     appLabel + " (" + packageName + ")\n"
-                        + "ingin " + operation.getLabel() + ": " + documentId + "\n\n"
+                        + "ingin " + operation.getLabel() + ": " + requestedPath + "\n"
+                        + (folderScope
+                            ? "Persetujuan ini berlaku untuk semua berkas di folder "
+                              + scopePath + " selama " + (mManager.getGrantWindowMs() / 1000) + " detik.\n\n"
+                            : "")
                         + "Pembaca bisa berupa proses pembantu milik aplikasi itu. "
                         + "Setelah disetujui, buka ulang berkasnya."))
                 .setAutoCancel(true)
