@@ -9,6 +9,7 @@ import android.provider.DocumentsContract.Document;
 import com.termux.storage.CallerIdentity;
 import com.termux.storage.ConsentPresenter;
 import com.termux.storage.StorageAccessGate;
+import com.termux.storage.StorageAccessLevel;
 import com.termux.storage.StorageAccessManager;
 import com.termux.storage.StorageAccessOperation;
 
@@ -24,17 +25,22 @@ import org.robolectric.RuntimeEnvironment;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
  * The provider half of the consent feature: the ids it hands out, and whether an id can be opened.
- * The gate has its own policy tests; these cover the parts that only broke on a device - a child
- * id that canonicalises outside its tree makes the picker show every level below the first as
- * empty, and a search hit published as {@code rootId/name} opens a different file.
+ * The gate has its own policy tests; these cover the parts that only broke on a device.
+ * <p>
+ * The fixture mirrors the phone: {@code ~/storage} is a symlink to a volume outside $HOME, so a
+ * child of it canonicalises outside the tree it was listed from. That is the shape that made
+ * {@code enforceTree()} reject the published id and show every level below the first as empty, and
+ * it is the only shape in which the lexical-id rule can fail.
  */
 @RunWith(RobolectricTestRunner.class)
 public class TermuxDocumentsProviderTest {
@@ -51,13 +57,19 @@ public class TermuxDocumentsProviderTest {
     @Rule
     public final TemporaryFolder tmp = new TemporaryFolder();
 
-    private Context mContext;
+    private StorageAccessManager mManager;
     private TermuxDocumentsProvider mProvider;
+    /** The temporary tree that stands in for $HOME. */
     private String mHome;
+    /** The canonical target of {@code $HOME/storage}, i.e. what a real shared storage volume is. */
+    private String mVolume;
 
     @Before
     public void setUp() throws IOException {
-        mContext = RuntimeEnvironment.getApplication();
+        final Context context = RuntimeEnvironment.getApplication();
+        mManager = StorageAccessManager.getInstance(context);
+        mManager.setLevel(StorageAccessLevel.MEDIUM);
+
         final File homeDir = tmp.newFolder("home");
         mHome = homeDir.getCanonicalPath();
 
@@ -71,8 +83,17 @@ public class TermuxDocumentsProviderTest {
         Assert.assertTrue(sub.mkdir());
         new File(sub, "b.png").createNewFile();
 
-        mProvider = new TestProvider(mHome);
-        attach(mContext, mProvider);
+        final File volumeDir = tmp.newFolder("volume");
+        mVolume = volumeDir.getCanonicalPath();
+        new File(volumeDir, "vol.txt").createNewFile();
+        final File deep = new File(volumeDir, "deep");
+        Assert.assertTrue(deep.mkdir());
+        new File(deep, "inner.txt").createNewFile();
+        // termux-setup-storage does exactly this: a symlink in $HOME pointing at the volume.
+        Files.createSymbolicLink(new File(homeDir, "storage").toPath(), volumeDir.toPath());
+
+        mProvider = new TestProvider(mHome, mVolume);
+        attach(context, mProvider);
     }
 
     @Test
@@ -81,13 +102,39 @@ public class TermuxDocumentsProviderTest {
         try {
             cursor = mProvider.queryChildDocuments(mHome, PROJECTION, (String) null);
             Assert.assertEquals(new HashSet<>(Arrays.asList(
-                mHome + "/DCIM", mHome + "/notes.txt", mHome + "/report.txt")), documentIds(cursor));
+                mHome + "/DCIM", mHome + "/notes.txt", mHome + "/report.txt", mHome + "/storage")),
+                documentIds(cursor));
         } finally {
             if (cursor != null) cursor.close();
         }
     }
 
-    /** The "depth 2 is empty" regression: this listing used to come back with zero rows. */
+    /**
+     * The "depth 2 is empty" regression. Listing a symlinked storage folder used to publish the
+     * canonical path of each child, which is outside the tree the client asked about, so
+     * {@code enforceTree()} rejected every id and the folder looked empty.
+     */
+    @Test
+    public void childrenOfASymlinkedStorageFolderStayInsideTheirTree() throws FileNotFoundException {
+        final String parent = mHome + "/storage";
+        Cursor cursor = null;
+        try {
+            cursor = mProvider.queryChildDocuments(parent, PROJECTION, (String) null);
+            final Set<String> ids = documentIds(cursor);
+            Assert.assertEquals(new HashSet<>(Arrays.asList(parent + "/vol.txt", parent + "/deep")), ids);
+            for (String id : ids) {
+                Assert.assertTrue(id + " must stay inside the tree it was listed from",
+                    mProvider.isChildDocument(mHome, id));
+                Assert.assertTrue(id + " must be a child of the folder it was listed from",
+                    mProvider.isChildDocument(parent, id));
+            }
+            Assert.assertFalse("publishing the canonical path is the bug: " + mVolume,
+                ids.contains(mVolume + "/vol.txt"));
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+    }
+
     @Test
     public void secondLevelListingIsNotEmptyAndItsIdsAreChildren() throws FileNotFoundException {
         Cursor cursor = null;
@@ -114,7 +161,7 @@ public class TermuxDocumentsProviderTest {
         try {
             cursor = mProvider.queryDocument(id, PROJECTION);
             Assert.assertEquals(1, cursor.getCount());
-            Assert.assertEquals(new HashSet<>(Arrays.asList(id)), documentIds(cursor));
+            Assert.assertEquals(new HashSet<>(Collections.singletonList(id)), documentIds(cursor));
         } finally {
             if (cursor != null) cursor.close();
         }
@@ -169,17 +216,64 @@ public class TermuxDocumentsProviderTest {
             mProvider.isChildDocument(mHome, mHome + "/../other.txt"));
     }
 
+    /**
+     * Parity with the audited patch: while the feature is off, metadata for shared storage stays
+     * hidden, so listing below {@code ~/storage} is a file error and not a name/size oracle.
+     */
+    @Test
+    public void sharedStorageMetadataIsHiddenWhileTheFeatureIsOff() {
+        mManager.setLevel(StorageAccessLevel.OFF);
+        try {
+            Cursor cursor = mProvider.queryChildDocuments(mHome + "/storage", PROJECTION, (String) null);
+            cursor.close();
+            Assert.fail("the listing must be refused while the feature is off");
+        } catch (FileNotFoundException expected) {
+            // as documented: OFF behaves exactly like the audited patch
+        }
+    }
+
+    /** ...and it is served once the feature is on, for the storage the feature is about. */
+    @Test
+    public void sharedStorageMetadataIsServedWhileTheFeatureIsOn() throws FileNotFoundException {
+        Cursor cursor = null;
+        try {
+            cursor = mProvider.queryChildDocuments(mHome + "/storage", PROJECTION, (String) null);
+            Assert.assertEquals(2, cursor.getCount());
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+    }
+
+    /**
+     * The gate is really consulted on the provider's storage paths: without a grant the open is a
+     * file error, and with the grant for that file it opens. A test whose gate always allows would
+     * pass even if the provider forgot to call the gate at all.
+     */
+    @Test
+    public void storageFileNeedsTheGateBeforeItOpens() throws IOException {
+        mManager.setGranularity(com.termux.storage.StorageAccessGranularity.FILE);
+        final String id = mHome + "/storage/vol.txt";
+        try {
+            mProvider.openDocument(id, "r", null).close();
+            Assert.fail("expected a denial for " + id);
+        } catch (FileNotFoundException expected) {
+            // no consent yet
+        }
+        mManager.clearPending("com.example.reader");
+        mManager.grantToken("com.example.reader", 10123, mVolume + "/vol.txt", 1_000_000L, false, true);
+        mProvider.openDocument(id, "r", null).close();
+    }
+
     // ------------------------------------------------------------------ helpers
 
-    /** DocumentsProvider.attachInfo() registers the authority, so it cannot be null. */
-    private static void attach(android.content.Context context, android.content.ContentProvider provider) {
+    private static void attach(Context context, android.content.ContentProvider provider) {
+        // Mirrors the manifest: DocumentsProvider refuses to attach without an authority, a
+        // grantUriPermissions flag and MANAGE_DOCUMENTS on both read and write.
         ProviderInfo info = new ProviderInfo();
         info.authority = "com.termux.documents.test";
         info.packageName = context.getPackageName();
         info.exported = true;
         info.grantUriPermissions = true;
-        // Mirrors the manifest: a DocumentsProvider refuses to attach unless both
-        // permissions are MANAGE_DOCUMENTS.
         info.readPermission = android.Manifest.permission.MANAGE_DOCUMENTS;
         info.writePermission = android.Manifest.permission.MANAGE_DOCUMENTS;
         provider.attachInfo(context, info);
@@ -204,41 +298,49 @@ public class TermuxDocumentsProviderTest {
 
     /**
      * The tree under test stands in for $HOME: on a machine that is not the phone there is no
-     * writable $HOME, so the provider is asked about the temporary tree instead.
+     * writable $HOME, so the provider is asked about the temporary tree instead. The volume is the
+     * counterpart of the canonical target of {@code ~/storage}, so the metadata bound and the gate
+     * scope are exercised with the same shape they have on a device.
      */
     private static final class TestProvider extends TermuxDocumentsProvider {
         private final String mHomePath;
+        private final String mVolumePath;
         private final StorageAccessManager mManager;
 
-        TestProvider(String homePath) {
+        TestProvider(String homePath, String volumePath) {
             mHomePath = homePath;
+            mVolumePath = volumePath;
             mManager = StorageAccessManager.getInstance(RuntimeEnvironment.getApplication());
         }
 
         @Override
         protected boolean isInsideHome(String canonicalPath) {
-            return canonicalPath.equals(mHomePath) || canonicalPath.startsWith(mHomePath + File.separator);
+            return isUnder(mHomePath, canonicalPath);
         }
 
         @Override
         protected boolean isMetadataAllowed(String canonicalPath) {
-            return isInsideHome(canonicalPath);
+            return isUnder(mHomePath, canonicalPath) || isUnder(mVolumePath, canonicalPath);
         }
 
         @Override
         protected StorageAccessGate createGate(Context context, String callingPackage, int callingUid) {
-            // The id tests are about the ids, not about the policy: a gate that treats the tree as
-            // $HOME lets every open through so "openable" can be asserted.
+            // These tests are about the ids, not the policy: a gate that treats the tree as $HOME
+            // and the volume as shared storage lets an allow through so "openable" can be asserted.
             return new StorageAccessGate(mManager, new SilentPresenter(), new OwnUidIdentity(),
-                () -> 1_000_000L, mHomePath, java.util.Collections.emptyList());
+                () -> 1_000_000L, mHomePath, Collections.singletonList(mVolumePath));
+        }
+
+        private static boolean isUnder(String root, String path) {
+            return path.equals(root) || path.startsWith(root + File.separator);
         }
     }
 
     private static final class OwnUidIdentity implements CallerIdentity {
-        @Override public String callingPackage() { return "com.termux"; }
-        @Override public int callingUid() { return 10437; }
+        @Override public String callingPackage() { return "com.example.reader"; }
+        @Override public int callingUid() { return 10123; }
         @Override public int myUid() { return 10437; }
-        @Override public int uidOf(String packageName) { return 10437; }
+        @Override public int uidOf(String packageName) { return 10123; }
         @Override public boolean isSameUser(int uid) { return true; }
         @Override public String certificateDigest(String packageName) { return null; }
     }
@@ -246,7 +348,7 @@ public class TermuxDocumentsProviderTest {
     private static final class SilentPresenter implements ConsentPresenter {
         final List<String> requests = new ArrayList<>();
 
-        @Override public boolean canPresent() { return false; }
+        @Override public boolean canPresent() { return true; }
         @Override public void present(String packageName, int uid, String scopePath,
                                       String requestedPath, StorageAccessOperation operation,
                                       boolean folderScope) {

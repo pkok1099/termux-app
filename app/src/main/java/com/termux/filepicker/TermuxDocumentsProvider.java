@@ -378,7 +378,14 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         final File file = resolveDocument(documentId);
         Context context = getContext();
         if (context == null) throw new FileNotFoundException("Provider has no context");
-        StorageAccessGate gate = createGate(context, getCallingPackage(), Binder.getCallingUid());
+        final StorageAccessGate gate;
+        try {
+            gate = createGate(context, getCallingPackage(), Binder.getCallingUid());
+        } catch (Throwable t) {
+            // Fail closed: building the gate must not be the one step whose failure escapes into
+            // the process that hosts the terminal sessions (spec §4).
+            throw new FileNotFoundException("Access denied: cannot evaluate the request");
+        }
         if (!gate.allowAccess(file, operation)) {
             throw new FileNotFoundException("Access denied: " + operation.getLabel());
         }

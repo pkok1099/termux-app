@@ -2,6 +2,7 @@ package com.termux.storage;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import android.content.Context;
 import android.util.Log;
@@ -52,6 +53,7 @@ public final class StorageAccessGate {
      * process is not running on the phone (there is no {@code ~/storage} to scan, and $HOME is not
      * writable).
      */
+    @VisibleForTesting
     public StorageAccessGate(@NonNull StorageAccessManager manager, @NonNull ConsentPresenter presenter,
                              @NonNull CallerIdentity identity, @NonNull LongSupplier clock,
                              @Nullable String homePath,
