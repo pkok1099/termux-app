@@ -344,12 +344,12 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      * tests: the tree under test is a temporary directory, because $HOME is not writable on a
      * machine that is not the phone.
      */
-    protected boolean isInsideHome(@NonNull String canonicalPath) {
+    boolean isInsideHome(@NonNull String canonicalPath) {
         return StorageAccessGate.isInsideHome(canonicalPath);
     }
 
     /** Whether metadata may be disclosed for this canonical path. Overridden in tests. */
-    protected boolean isMetadataAllowed(@NonNull String canonicalPath) {
+    boolean isMetadataAllowed(@NonNull String canonicalPath) {
         return StorageAccessGate.isMetadataAllowed(canonicalPath);
     }
 
@@ -359,15 +359,23 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      */
     private File resolveForMetadata(String documentId) throws FileNotFoundException {
         final File file = resolveDocument(documentId);
-        final String canonicalPath = file.getAbsolutePath();
-        if (isInsideHome(canonicalPath)) return file;
-        // Outside $HOME, metadata is only exposed for the storage the feature is about, and only
-        // while the feature is on: otherwise it would be a name/size/MIME oracle over any path
-        // the Termux uid can stat.
-        if (!isFeatureEnabled() || !isMetadataAllowed(canonicalPath)) {
-            throw new FileNotFoundException(canonicalPath + " not under " + BASE_DIR.getAbsolutePath());
+        try {
+            final String canonicalPath = file.getAbsolutePath();
+            if (isInsideHome(canonicalPath)) return file;
+            // Outside $HOME, metadata is only exposed for the storage the feature is about, and only
+            // while the feature is on: otherwise it would be a name/size/MIME oracle over any path
+            // the Termux uid can stat.
+            if (!isFeatureEnabled() || !isMetadataAllowed(canonicalPath)) {
+                throw new FileNotFoundException(canonicalPath + " not under " + BASE_DIR.getAbsolutePath());
+            }
+            return file;
+        } catch (FileNotFoundException refused) {
+            throw refused;
+        } catch (Throwable t) {
+            // Same reason as resolveForOperation: this runs in the process that hosts the terminal
+            // sessions, so a failure while reading the settings must deny, not escape.
+            throw new FileNotFoundException("Metadata denied: cannot evaluate the request");
         }
-        return file;
     }
 
     /**
@@ -397,7 +405,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
      * is the test process itself, which the gate rightly treats as "Termux itself", so without this
      * seam a provider test would never exercise the permission path.
      */
-    protected StorageAccessGate createGate(@NonNull android.content.Context context,
+    StorageAccessGate createGate(@NonNull android.content.Context context,
                                            @Nullable String callingPackage, int callingUid) {
         return StorageAccessGate.create(context, getNotifier(context), callingPackage, callingUid);
     }

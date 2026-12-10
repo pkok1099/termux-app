@@ -136,11 +136,19 @@ public final class StorageAccessGate {
                 // Only real storage volumes may become a consent/metadata scope. Accepting any
                 // target outside $HOME would let a user symlink (e.g. ~/usrlink -> $PREFIX/usr)
                 // become an approvable scope, which is the code-execution path we keep closed.
-                if (target.startsWith("/storage/") && !into.contains(target)) into.add(target);
+                if (isStorageRootTarget(target) && !into.contains(target)) into.add(target);
             } catch (IOException ignored) {
                 // Skip entries that cannot be resolved.
             }
         }
+    }
+
+    /**
+     * The one line that keeps the feature from offering a scope for {@code $PREFIX}: writing there
+     * is code execution, so a symlink pointing anywhere outside shared storage is skipped.
+     */
+    static boolean isStorageRootTarget(@NonNull String canonicalTarget) {
+        return canonicalTarget.startsWith("/storage/");
     }
 
     /** True when {@code canonicalPath} is {@code root} or lives below it. */

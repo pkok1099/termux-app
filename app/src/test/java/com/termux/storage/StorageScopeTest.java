@@ -31,6 +31,17 @@ public class StorageScopeTest {
     }
 
     @Test
+    public void onlyACanonicalStorageTargetCanBecomeAScope() {
+        // A symlink in ~/storage is how a volume gets in scope. A symlink pointing into $PREFIX
+        // would offer a consent whose grant is code execution, so the target must be /storage/...
+        Assert.assertTrue(StorageAccessGate.isStorageRootTarget("/storage/emulated/0"));
+        Assert.assertTrue(StorageAccessGate.isStorageRootTarget("/storage/1A2B-3C4D"));
+        Assert.assertFalse(StorageAccessGate.isStorageRootTarget("/data/data/com.termux/files/usr"));
+        Assert.assertFalse(StorageAccessGate.isStorageRootTarget("/data/local/tmp"));
+        Assert.assertFalse(StorageAccessGate.isStorageRootTarget("/storage"));
+    }
+
+    @Test
     public void metadataIsHomeOrSharedStorageOnly() {
         String home = com.termux.shared.termux.TermuxConstants.TERMUX_HOME_DIR_PATH;
         java.util.List<String> roots = java.util.Arrays.asList("/storage/emulated/0");
