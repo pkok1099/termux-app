@@ -82,20 +82,29 @@ public final class StorageAccessGate {
         java.util.List<String> roots = sMetadataRoots;
         if (roots != null) return roots;
         java.util.List<String> computed = new java.util.ArrayList<>();
-        File storageDir = new File(TermuxConstants.TERMUX_HOME_DIR, "storage");
-        File[] entries = storageDir.listFiles();
-        if (entries != null) {
-            for (File entry : entries) {
-                try {
-                    computed.add(entry.getCanonicalPath());
-                } catch (IOException ignored) {
-                    // Skip entries that cannot be resolved.
-                }
-            }
-        }
+        // Termux creates ~/sdcard as a symlink straight inside $HOME, and termux-setup-storage
+        // creates one entry per target inside ~/storage. Both are part of the feature, so scan both
+        // places; anything whose canonical target is outside $HOME counts as a storage root.
+        addOutsideSymlinkTargets(TermuxConstants.TERMUX_HOME_DIR, computed);
+        addOutsideSymlinkTargets(new File(TermuxConstants.TERMUX_HOME_DIR, "storage"), computed);
         // Only cache a non-empty result: the user may create ~/storage after the provider started.
         if (!computed.isEmpty()) sMetadataRoots = computed;
         return computed;
+    }
+
+    /** Collects the canonical targets of the entries in {@code dir} that point outside $HOME. */
+    private static void addOutsideSymlinkTargets(@NonNull File dir,
+                                                 @NonNull java.util.List<String> into) {
+        File[] entries = dir.listFiles();
+        if (entries == null) return;
+        for (File entry : entries) {
+            try {
+                String target = entry.getCanonicalPath();
+                if (!isInsideHome(target) && !into.contains(target)) into.add(target);
+            } catch (IOException ignored) {
+                // Skip entries that cannot be resolved.
+            }
+        }
     }
 
     /** Metadata (name, size, mime) is only exposed for $HOME and the storage targets. */
