@@ -258,4 +258,5 @@
     <string name="termux_storage_access_level_low_summary">Baca dan thumbnail bisa diizinkan per aplikasi; menulis dan menghapus selalu ditolak.</string>
     <string name="termux_storage_access_level_medium_summary">Baca, thumbnail, membuat, menghapus, dan mengubah nama bisa diizinkan per aplikasi.</string>
     <string name="termux_storage_access_level_strict_summary">Seperti Sedang, tetapi izin sekali-pakai hanya berlaku untuk satu kali buka dan operasi tulis selalu ditolak.</string>
+    <string name="termux_storage_access_api_too_low">Fitur ini membutuhkan Android 7.0 (API 24) atau lebih baru; di perangkat ini semua akses di luar folder Termux tetap ditolak.</string>
 </resources>

@@ -138,7 +138,9 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         // file error, not an IllegalArgumentException surfacing as a provider crash.
         final int accessMode;
         try {
-            accessMode = ParcelFileDescriptor.parseMode(mode);
+            // "rt" is a documented ContentResolver read mode that ParcelFileDescriptor.parseMode()
+            // does not accept, so it is normalised to "r" instead of failing the open.
+            accessMode = ParcelFileDescriptor.parseMode("rt".equals(mode) ? "r" : mode);
         } catch (IllegalArgumentException e) {
             throw new FileNotFoundException("Unsupported mode '" + mode + "'");
         }
@@ -244,7 +246,8 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             }
             if (isInsideHome) {
                 if (file.isDirectory()) {
-                    Collections.addAll(pending, file.listFiles());
+                    final File[] children = file.listFiles();
+                    if (children != null) Collections.addAll(pending, children);
                 } else {
                     if (file.getName().toLowerCase().contains(query)) {
                         includeFile(result, file);
@@ -358,7 +361,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         return file;
     }
 
-    /** {@code openDocument} modes: anything containing "w" writes. Unknown modes fail closed. */
+    /** {@code openDocument} modes: only "r" and "rt" read; every other mode is a write. */
     static boolean isWriteMode(String mode) {
         // Only the two documented read modes are reads; anything else (including modes added in a
         // future platform release) is treated as a write.

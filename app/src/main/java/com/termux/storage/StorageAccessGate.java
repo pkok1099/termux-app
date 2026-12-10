@@ -17,8 +17,9 @@ import java.util.function.LongSupplier;
  * The single decision point for "may this caller touch this path outside $HOME?".
  *
  * <p>Order of evaluation is fixed and fail-closed (spec §4): inside $HOME first (no gate at all),
- * then own uid, level, caller identity, user profile, operation class, block list, allow list,
- * one-shot grant, cooldown, notification availability. Any exception means deny.
+ * then the OFF level (before the own-uid exemption, so OFF keeps the audited behaviour for every
+ * caller), own uid, caller identity, user profile, operation class, block list, allow list,
+ * one-shot grant, pending request, notification availability. Any exception means deny.
  */
 public final class StorageAccessGate {
 
@@ -92,7 +93,8 @@ public final class StorageAccessGate {
                 }
             }
         }
-        sMetadataRoots = computed;
+        // Only cache a non-empty result: the user may create ~/storage after the provider started.
+        if (!computed.isEmpty()) sMetadataRoots = computed;
         return computed;
     }
 
@@ -189,16 +191,22 @@ public final class StorageAccessGate {
 
         // A request that is still on screen is never retargeted: the user may be looking at file A
         // while this call is for file B, so B is refused silently and A stays pending.
-        PendingRequest pending = mManager.getPending(packageName);
-        if (pending != null && !pending.isExpired(now)) {
-            return deny(canonicalPath, operation, "consent already pending for this app");
-        }
-        if (pending != null) mManager.clearPending(packageName);
-        if (!mPresenter.canPresent()) {
-            return deny(canonicalPath, operation, "consent cannot be shown");
-        }
+        // The whole check-then-present is serialised per package: two binder threads for the same
+        // app must not both see "nothing pending" and post two notifications with the same
+        // (tag, id), which would replace the first one and break "the old notification is never
+        // changed".
+        synchronized (lockFor(packageName)) {
+            PendingRequest pending = mManager.getPending(packageName);
+            if (pending != null && !pending.isExpired(now)) {
+                return deny(canonicalPath, operation, "consent already pending for this app");
+            }
+            if (pending != null) mManager.clearPending(packageName);
+            if (!mPresenter.canPresent()) {
+                return deny(canonicalPath, operation, "consent cannot be shown");
+            }
 
-        mPresenter.present(packageName, uid, canonicalPath, displayName, operation);
+            mPresenter.present(packageName, uid, canonicalPath, displayName, operation);
+        }
         return deny(canonicalPath, operation, "consent requested");
     }
 

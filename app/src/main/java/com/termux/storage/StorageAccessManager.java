@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Persistent state of the "access outside $HOME" permission feature: level, allow list (bound to the
- * signing certificate), block list, denial counters, cooldown and the short lived one-shot grants.
+ * signing certificate), block list, denial counters and the short lived one-shot grants.
  *
  * <p>Threading: provider entry points run on binder threads, so grants live in a
  * {@link ConcurrentHashMap} keyed by package+uid+document with an {@link AtomicInteger} counter, and
