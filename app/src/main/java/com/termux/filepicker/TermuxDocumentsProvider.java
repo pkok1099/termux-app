@@ -15,6 +15,9 @@ import android.webkit.MimeTypeMap;
 
 import com.termux.R;
 import com.termux.shared.termux.TermuxConstants;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.termux.storage.StorageAccessGate;
 import com.termux.storage.StorageAccessLevel;
 import com.termux.storage.StorageAccessManager;
@@ -361,12 +364,21 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
         final File file = resolveDocument(documentId);
         Context context = getContext();
         if (context == null) throw new FileNotFoundException("Provider has no context");
-        StorageAccessGate gate = StorageAccessGate.create(context, getNotifier(context),
-            getCallingPackage(), Binder.getCallingUid());
+        StorageAccessGate gate = createGate(context, getCallingPackage(), Binder.getCallingUid());
         if (!gate.allowAccess(file, operation)) {
             throw new FileNotFoundException("Access denied: " + operation.getLabel());
         }
         return file;
+    }
+
+    /**
+     * Builds the gate for the current call. Overridden in tests: under Robolectric the calling uid
+     * is the test process itself, which the gate rightly treats as "Termux itself", so without this
+     * seam a provider test would never exercise the permission path.
+     */
+    protected StorageAccessGate createGate(@NonNull android.content.Context context,
+                                           @Nullable String callingPackage, int callingUid) {
+        return StorageAccessGate.create(context, getNotifier(context), callingPackage, callingUid);
     }
 
     /** {@code openDocument} modes: only "r" and "rt" read; every other mode is a write. */

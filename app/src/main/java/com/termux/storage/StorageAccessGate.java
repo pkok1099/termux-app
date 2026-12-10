@@ -112,11 +112,27 @@ public final class StorageAccessGate {
         }
     }
 
+    /** True when {@code canonicalPath} is {@code root} or lives below it. */
+    static boolean isUnder(@Nullable String root, @NonNull String canonicalPath) {
+        if (root == null || root.isEmpty()) return false;
+        return canonicalPath.equals(root) || canonicalPath.startsWith(root + File.separator);
+    }
+
     /** Metadata (name, size, mime) is only exposed for $HOME and the storage targets. */
     public static boolean isMetadataAllowed(@NonNull String canonicalPath) {
-        if (isInsideHome(canonicalPath)) return true;
-        for (String root : metadataRoots()) {
-            if (canonicalPath.equals(root) || canonicalPath.startsWith(root + File.separator)) return true;
+        return isMetadataAllowed(canonicalPath, canonicalHomePath(), metadataRoots());
+    }
+
+    /**
+     * The pure rule behind {@link #isMetadataAllowed(String)}. The roots come from the filesystem
+     * on a device, so they are passed in: a test cannot rely on {@code ~/storage} existing, and a
+     * rule that only holds on a configured device is not a rule.
+     */
+    static boolean isMetadataAllowed(@NonNull String canonicalPath, @Nullable String home,
+                                     @NonNull java.util.List<String> storageRoots) {
+        if (isUnder(home, canonicalPath)) return true;
+        for (String root : storageRoots) {
+            if (isUnder(root, canonicalPath)) return true;
         }
         return false;
     }
@@ -125,7 +141,7 @@ public final class StorageAccessGate {
     static boolean isSharedStorage(@NonNull String canonicalPath) {
         if (canonicalPath.startsWith("/storage/")) return true;
         for (String root : metadataRoots()) {
-            if (canonicalPath.equals(root) || canonicalPath.startsWith(root + File.separator)) return true;
+            if (isUnder(root, canonicalPath)) return true;
         }
         return false;
     }
