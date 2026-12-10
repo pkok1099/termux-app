@@ -8,6 +8,8 @@ import android.util.Log;
 
 import com.termux.shared.termux.TermuxConstants;
 
+import com.termux.storage.StorageAccessGranularity;
+
 import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
@@ -116,6 +118,23 @@ public final class StorageAccessGate {
         return false;
     }
 
+    /** True when the path is inside a storage volume the feature is allowed to talk about. */
+    static boolean isSharedStorage(@NonNull String canonicalPath) {
+        if (canonicalPath.startsWith("/storage/")) return true;
+        for (String root : metadataRoots()) {
+            if (canonicalPath.equals(root) || canonicalPath.startsWith(root + File.separator)) return true;
+        }
+        return false;
+    }
+
+    /** The key a grant is remembered under: the file itself, or its folder in FOLDER mode. */
+    @NonNull
+    private String tokenPathFor(@NonNull String canonicalPath) {
+        if (mManager.getGranularity() != StorageAccessGranularity.FOLDER) return canonicalPath;
+        File parent = new File(canonicalPath).getParentFile();
+        return parent == null ? canonicalPath : parent.getAbsolutePath();
+    }
+
     /** Serialises the "nothing pending? then ask" decision per package. */
     private static final java.util.concurrent.ConcurrentHashMap<String, Object> sPackageLocks =
         new java.util.concurrent.ConcurrentHashMap<>();
@@ -161,6 +180,16 @@ public final class StorageAccessGate {
         // audited patch, which denies every caller - including Termux itself.
         StorageAccessLevel level = mManager.getLevel();
         if (level == StorageAccessLevel.OFF) return deny(canonicalPath, operation, "feature off");
+        if (level == StorageAccessLevel.LOCKDOWN) {
+            return deny(canonicalPath, operation, "lockdown: every path outside $HOME is denied");
+        }
+
+        // Only shared storage is in scope for consent. $PREFIX, /data/local/tmp or another app's
+        // data stay denied silently: a consent screen for those would be meaningless (and writing
+        // to $PREFIX is code execution, not a file permission).
+        if (!isSharedStorage(canonicalPath)) {
+            return deny(canonicalPath, operation, "not shared storage, out of scope");
+        }
 
         int uid = mIdentity.callingUid();
         // Termux itself and its shared-uid plugin family already have direct filesystem access.
@@ -196,7 +225,7 @@ public final class StorageAccessGate {
         }
 
         long now = mClock.getAsLong();
-        if (mManager.consumeToken(packageName, uid, canonicalPath, now, operation)) return true;
+        if (mManager.consumeToken(packageName, uid, tokenPathFor(canonicalPath), now, operation)) return true;
 
         // A request that is still on screen is never retargeted: the user may be looking at file A
         // while this call is for file B, so B is refused silently and A stays pending.
@@ -214,7 +243,7 @@ public final class StorageAccessGate {
                 return deny(canonicalPath, operation, "consent cannot be shown");
             }
 
-            mPresenter.present(packageName, uid, canonicalPath, displayName, operation);
+            mPresenter.present(packageName, uid, tokenPathFor(canonicalPath), displayName, operation);
         }
         return deny(canonicalPath, operation, "consent requested");
     }

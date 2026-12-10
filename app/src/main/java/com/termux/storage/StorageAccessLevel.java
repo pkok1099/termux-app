@@ -20,7 +20,13 @@ public enum StorageAccessLevel {
     MEDIUM(2),
 
     /** Like {@link #MEDIUM} for reads, but a grant is single use and writes are always denied. */
-    STRICT(3);
+    STRICT(3),
+
+    /**
+     * Deny everything outside {@code $HOME}, ignoring the allow list and any pending request.
+     * Different from {@link #OFF}: the configuration is kept, so switching back restores it.
+     */
+    LOCKDOWN(4);
 
     private final int mValue;
 
@@ -41,12 +47,12 @@ public enum StorageAccessLevel {
 
     /** Whether a request may be escalated to the user at all. */
     public boolean requestsConsent() {
-        return this != OFF;
+        return this != OFF && this != LOCKDOWN;
     }
 
     /** Whether this level can grant the given operation, as opposed to denying it outright. */
     public boolean canGrant(StorageAccessOperation operation) {
-        if (this == OFF) return false;
+        if (this == OFF || this == LOCKDOWN) return false;
         if (operation.isWrite()) return this == MEDIUM;
         return true;
     }

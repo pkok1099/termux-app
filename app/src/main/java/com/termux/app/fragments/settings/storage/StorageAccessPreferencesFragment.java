@@ -15,6 +15,7 @@ import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceScreen;
 
 import com.termux.R;
+import com.termux.storage.StorageAccessGranularity;
 import com.termux.storage.StorageAccessLevel;
 import com.termux.storage.StorageAccessManager;
 
@@ -49,6 +50,8 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
             screen.addPreference(info(R.string.termux_storage_access_api_too_low));
         }
         screen.addPreference(levelPreference(context));
+        screen.addPreference(granularityPreference(context));
+        screen.addPreference(grantWindowPreference(context));
         screen.addPreference(info(R.string.termux_storage_access_strict_note));
         screen.addPreference(info(R.string.termux_storage_access_picker_note));
         screen.addPreference(info(R.string.termux_storage_access_process_note));
@@ -136,6 +139,59 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
         return preference;
     }
 
+    private ListPreference granularityPreference(Context context) {
+        ListPreference preference = new ListPreference(context);
+        preference.setTitle(R.string.termux_storage_access_granularity_title);
+        preference.setKey("storage_access_granularity_ui");
+        preference.setPersistent(false);
+        preference.setEntries(new CharSequence[]{
+            getString(R.string.termux_storage_access_granularity_file),
+            getString(R.string.termux_storage_access_granularity_folder)});
+        preference.setEntryValues(new CharSequence[]{
+            String.valueOf(StorageAccessGranularity.FILE.getValue()),
+            String.valueOf(StorageAccessGranularity.FOLDER.getValue())});
+        preference.setValue(String.valueOf(mManager.getGranularity().getValue()));
+        preference.setSummary(getString(mManager.getGranularity() == StorageAccessGranularity.FOLDER
+            ? R.string.termux_storage_access_granularity_folder_summary
+            : R.string.termux_storage_access_granularity_file_summary));
+        preference.setOnPreferenceChangeListener((p, newValue) -> {
+            StorageAccessGranularity granularity =
+                StorageAccessGranularity.fromValue(Integer.parseInt(String.valueOf(newValue)));
+            mManager.setGranularity(granularity);
+            ((ListPreference) p).setValue(String.valueOf(granularity.getValue()));
+            p.setSummary(getString(granularity == StorageAccessGranularity.FOLDER
+                ? R.string.termux_storage_access_granularity_folder_summary
+                : R.string.termux_storage_access_granularity_file_summary));
+            return false;
+        });
+        return preference;
+    }
+
+    private ListPreference grantWindowPreference(Context context) {
+        ListPreference preference = new ListPreference(context);
+        preference.setTitle(R.string.termux_storage_access_window_title);
+        preference.setKey("storage_access_window_ui");
+        preference.setPersistent(false);
+        long[] windows = {30_000L, 60_000L, 300_000L};
+        CharSequence[] entries = new CharSequence[windows.length];
+        CharSequence[] values = new CharSequence[windows.length];
+        for (int i = 0; i < windows.length; i++) {
+            entries[i] = getString(R.string.termux_storage_access_window_value, (int) (windows[i] / 1000));
+            values[i] = String.valueOf(windows[i]);
+        }
+        preference.setEntries(entries);
+        preference.setEntryValues(values);
+        preference.setValue(String.valueOf(mManager.getGrantWindowMs()));
+        preference.setOnPreferenceChangeListener((p, newValue) -> {
+            long window = Long.parseLong(String.valueOf(newValue));
+            mManager.setGrantWindowMs(window);
+            ((ListPreference) p).setValue(String.valueOf(window));
+            p.setSummary(getString(R.string.termux_storage_access_window_value, (int) (window / 1000)));
+            return false;
+        });
+        return preference;
+    }
+
     private String levelName(StorageAccessLevel level) {
         switch (level) {
             case OFF:
@@ -145,8 +201,10 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
             case MEDIUM:
                 return getString(R.string.termux_storage_access_level_medium);
             case STRICT:
-            default:
                 return getString(R.string.termux_storage_access_level_strict);
+            case LOCKDOWN:
+            default:
+                return getString(R.string.termux_storage_access_level_lockdown);
         }
     }
 
@@ -159,8 +217,10 @@ public class StorageAccessPreferencesFragment extends PreferenceFragmentCompat {
             case MEDIUM:
                 return getString(R.string.termux_storage_access_level_medium_summary);
             case STRICT:
-            default:
                 return getString(R.string.termux_storage_access_level_strict_summary);
+            case LOCKDOWN:
+            default:
+                return getString(R.string.termux_storage_access_level_lockdown_summary);
         }
     }
 
