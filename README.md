@@ -17,11 +17,73 @@ Quick how-to about Termux package management is available at [Package Management
 
 ***
 
+## This fork: `storage-access-consent` branch
+
+This is the `storage-access-consent` branch of the
+[pkok1099/termux-app](https://github.com/pkok1099/termux-app) fork. Everything below this section
+is the upstream [termux/termux-app](https://github.com/termux/termux-app) README, kept as is.
+The branch is synced with upstream `master` at `29e2f153` (2026-12-11, TIFF decoding in
+`TerminalBitmap`); the differences from upstream are the changes listed here and nothing else.
+
+### Per-app consent for storage access outside `$HOME`
+
+Upstream Termux exposes files to other apps through its `DocumentsProvider` (Storage Access
+Framework). On this branch, access to paths **outside** the Termux home directory — for example
+shared storage reached through `~/storage` symlinks — is gated per app:
+
+- When another app tries to open, create, delete, rename or thumbnail a file outside `$HOME`,
+  the request is denied unless that app is allowed. A notification asks you to allow once,
+  always allow, or block the app; after approving, reopen the file in that app.
+- Allowed and blocked apps are managed in Termux settings under **Akses penyimpanan (storage)**,
+  with a searchable app picker. Allow-list entries are bound to the app's signing certificate,
+  not just its package name.
+- A protection **level** controls what can be granted at all:
+  - **Mati (Off)** — everything outside `$HOME` is denied silently. This is the default and
+    matches the audited upstream behaviour; turning the feature off never reopens access.
+  - **Rendah (Low)** — reads and thumbnails may be granted per app; writes are always denied.
+  - **Sedang (Medium)** — reads, thumbnails, creates, deletes and renames may be granted per app.
+  - **Ketat (Strict)** — like Medium for reads, but a one-time grant covers a single open and
+    writes are always denied. Apps that open a file twice (probe the header, then reopen) may
+    fail to load it at this level.
+  - **Lockdown** — everything outside `$HOME` is denied and the allow list is ignored, while the
+    configuration is kept for when you switch back.
+- One-time grants can be scoped **per file** or **per folder**, with a configurable grant window
+  in seconds.
+- Picking a file through the system file picker can raise two requests: one for DocumentsUI
+  (thumbnail) and one for the receiving app. The process that actually reads the file may be a
+  helper process of the app you picked.
+- The gate fails closed: malformed document ids, symlink escapes out of `$HOME`, and unreadable
+  settings all end in denial. The feature requires Android 7.0 (API 24) or newer; below that,
+  access outside `$HOME` stays denied.
+
+### Terminal background image
+
+An optional image can be shown behind the terminal text. Put the image at
+`~/.termux/background.png` (any format Android can decode — png, jpg, webp — the file name is
+just a convention, like `font.ttf`). It is drawn center-cropped ("cover") and stays still when
+the soft keyboard opens. A translucent layer of the terminal background colour is painted over
+it for readability; tune it with `background-image-dim` in `~/.termux/termux.properties`
+(`0.0` shows the image as is, `1.0` hides it, default `0.55`). Without the file, the terminal
+looks exactly like upstream.
+
+### Other changes
+
+- Hardening of file names, SAF document ids and receiver intents, plus a regression test for
+  malformed OSC input.
+- A manually triggered debug build workflow (`.github/workflows/debug_build_manual.yml`).
+
+Builds from this fork are signed with the fork's own key and are **not** compatible with
+F-Droid, GitHub or Play Store builds of Termux or its plugins — see the installation notes
+below about not mixing sources. Report issues with the changes above on this fork, not upstream.
+
+***
+
 **NOTICE: Termux may be unstable on Android 12+.** Android OS will kill any (phantom) processes greater than 32 (limit is for all apps combined) and also kill any processes using excessive CPU. You may get `[Process completed (signal 9) - press Enter]` message in the terminal without actually exiting the shell process yourself. Check the related issue [#2366](https://github.com/termux/termux-app/issues/2366), [issue tracker](https://issuetracker.google.com/u/1/issues/205156966), [phantom cached and empty processes docs](https://github.com/agnostic-apollo/Android-Docs/blob/master/en/docs/apps/processes/phantom-cached-and-empty-processes.md) and [this TLDR comment](https://github.com/termux/termux-app/issues/2366#issuecomment-1237468220) on how to disable trimming of phantom and excessive cpu usage processes. A proper docs page will be added later. An option to disable the killing should be available in Android 12L or 13, so upgrade at your own risk if you are on Android 11, specially if you are not rooted.
 
 ***
 
 ## Contents
+- [This fork: `storage-access-consent` branch](#this-fork-storage-access-consent-branch)
 - [Termux App and Plugins](#termux-app-and-plugins)
 - [Installation](#installation)
 - [Uninstallation](#uninstallation)
