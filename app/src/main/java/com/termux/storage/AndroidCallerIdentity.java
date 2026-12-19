@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
-import android.os.Build;
 import android.os.Process;
 
 import androidx.annotation.NonNull;
@@ -72,17 +71,13 @@ public final class AndroidCallerIdentity implements CallerIdentity {
         try {
             PackageManager packageManager = mContext.getPackageManager();
             Signature[] signatures;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageInfo info = packageManager.getPackageInfo(packageName,
-                    PackageManager.GET_SIGNING_CERTIFICATES);
-                if (info.signingInfo == null) return null;
-                signatures = info.signingInfo.hasMultipleSigners()
-                    ? info.signingInfo.getApkContentsSigners()
-                    : info.signingInfo.getSigningCertificateHistory();
-            } else {
-                PackageInfo info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES);
-                signatures = info.signatures;
-            }
+            PackageInfo info = packageManager.getPackageInfo(packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES);
+            if (info.signingInfo == null) return null;
+            signatures = info.signingInfo.hasMultipleSigners()
+                ? info.signingInfo.getApkContentsSigners()
+                : info.signingInfo.getSigningCertificateHistory();
+
             if (signatures == null || signatures.length == 0) return null;
             // All signers, sorted, so a multi-signer APK always produces the same digest
             // regardless of the order the platform happens to report them in.

@@ -6,7 +6,6 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationManagerCompat;
@@ -40,14 +39,11 @@ public final class StorageAccessNotifier implements ConsentPresenter {
         try {
             NotificationManagerCompat manager = NotificationManagerCompat.from(mContext);
             if (!manager.areNotificationsEnabled()) return false;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationManager system = mContext.getSystemService(NotificationManager.class);
-                if (system == null) return false;
-                NotificationChannel channel = system.getNotificationChannel(CHANNEL_ID);
-                if (channel == null) return true; // created on first post
-                return channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
-            }
-            return true;
+            NotificationManager system = mContext.getSystemService(NotificationManager.class);
+            if (system == null) return false;
+            NotificationChannel channel = system.getNotificationChannel(CHANNEL_ID);
+            if (channel == null) return true; // created on first post
+            return channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
         } catch (Throwable t) {
             return false;
         }
@@ -84,9 +80,8 @@ public final class StorageAccessNotifier implements ConsentPresenter {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion())
                 .setContentIntent(contentIntent());
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                builder.setTimeoutAfter(10 * 60 * 1000L);
-            }
+            builder.setTimeoutAfter(10 * 60 * 1000L);
+
 
             if (!operation.isWrite()) {
                 builder.addAction(action("Izinkan sekali", ACTION_ALLOW_ONCE, packageName, request.getRequestId()));
@@ -96,15 +91,14 @@ public final class StorageAccessNotifier implements ConsentPresenter {
             }
             builder.addAction(action("Tolak", ACTION_DENY, packageName, request.getRequestId()));
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
-                    "Akses penyimpanan", NotificationManager.IMPORTANCE_DEFAULT);
-                channel.setDescription("Permintaan izin untuk berkas di luar folder Termux");
-                NotificationManager system = mContext.getSystemService(NotificationManager.class);
-                if (system == null) return;
-                system.createNotificationChannel(channel);
-                builder.setChannelId(CHANNEL_ID);
-            }
+            NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
+                "Akses penyimpanan", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("Permintaan izin untuk berkas di luar folder Termux");
+            NotificationManager system = mContext.getSystemService(NotificationManager.class);
+            if (system == null) return;
+            system.createNotificationChannel(channel);
+            builder.setChannelId(CHANNEL_ID);
+
 
             NotificationManagerCompat.from(mContext).notify(packageName, NOTIFICATION_ID, builder.build());
         } catch (Throwable t) {
@@ -140,11 +134,7 @@ public final class StorageAccessNotifier implements ConsentPresenter {
         // share a PendingIntent, or a tap on the visible file could act on the next one.
         int requestCode = (packageName + "#" + action + "#" + requestId).hashCode();
         PendingIntent pendingIntent = PendingIntent.getBroadcast(mContext, requestCode, intent, flags);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            return new Notification.Action.Builder(null, title, pendingIntent).build();
-        }
-        //noinspection deprecation
-        return new Notification.Action.Builder(android.R.drawable.stat_sys_warning, title, pendingIntent).build();
+        return new Notification.Action.Builder(null, title, pendingIntent).build();
     }
 
     /** Contents of a redacted public version so a file name does not appear on the lock screen. */
@@ -155,7 +145,7 @@ public final class StorageAccessNotifier implements ConsentPresenter {
             .setContentText("Buka perangkat untuk melihat detail")
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent());
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) builder.setChannelId(CHANNEL_ID);
+        builder.setChannelId(CHANNEL_ID);
         return builder.build();
     }
 

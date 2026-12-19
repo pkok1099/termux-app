@@ -1,6 +1,5 @@
 package com.termux.shared.termux.terminal.io;
 
-import android.os.Build;
 import android.view.KeyEvent;
 import android.view.View;
 
@@ -65,15 +64,10 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
             mTerminalView.onKeyDown(keyCode, keyEvent);
         } else {
             // not a control char
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                key.codePoints().forEach(codePoint -> {
-                    mTerminalView.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, codePoint, ctrlDown, altDown);
-                });
-            } else {
-                TerminalSession session = mTerminalView.getCurrentSession();
-                if (session != null && key.length() > 0)
-                    session.write(key);
-            }
+            key.codePoints().forEach(codePoint -> {
+                mTerminalView.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, codePoint, ctrlDown, altDown);
+            });
+
         }
     }
 

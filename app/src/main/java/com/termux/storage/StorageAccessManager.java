@@ -74,11 +74,6 @@ public final class StorageAccessManager {
 
     @NonNull
     public StorageAccessLevel getLevel() {
-        // The consent channel needs API 24+ (NotificationManagerCompat); below that the feature
-        // must behave exactly like OFF instead of denying silently with no way to approve.
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
-            return StorageAccessLevel.OFF;
-        }
         try {
             int value = mPreferences.getInt(KEY_LEVEL, StorageAccessLevel.OFF.getValue());
             return StorageAccessLevel.fromValue(value);
