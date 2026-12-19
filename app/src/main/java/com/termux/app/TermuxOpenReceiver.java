@@ -137,6 +137,27 @@ public class TermuxOpenReceiver extends BroadcastReceiver {
         public Cursor query(@NonNull Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
             File file = new File(uri.getPath());
 
+            // query() exposes the name and the size of a caller-chosen path, so it must apply the
+            // same path confinement and allow-external-apps policy that openFile() applies.
+            // Otherwise a RUN_COMMAND holder can probe for the existence and size of arbitrary
+            // files (e.g. under ~/.ssh) even while the policy is disabled.
+            try {
+                String path = file.getCanonicalPath();
+                String storagePath = Environment.getExternalStorageDirectory().getCanonicalPath();
+                if (!(path.startsWith(TermuxConstants.TERMUX_FILES_DIR_PATH) || path.startsWith(storagePath))) {
+                    throw new IllegalArgumentException("Invalid path: " + path);
+                }
+
+                String errmsg = TermuxPluginUtils.checkIfAllowExternalAppsPolicyIsViolated(getContext(), LOG_TAG);
+                if (errmsg != null) {
+                    throw new IllegalArgumentException(errmsg);
+                }
+
+                file = new File(path);
+            } catch (IOException e) {
+                throw new IllegalArgumentException(e);
+            }
+
             if (projection == null) {
                 projection = new String[]{
                     MediaStore.MediaColumns.DISPLAY_NAME,

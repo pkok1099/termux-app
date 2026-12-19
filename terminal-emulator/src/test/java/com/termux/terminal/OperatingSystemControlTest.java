@@ -3,6 +3,7 @@ package com.termux.terminal;
 import android.util.Base64;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
@@ -142,6 +143,33 @@ public class OperatingSystemControlTest extends TerminalTestCase {
 		enterString("\033]52;c;" + Base64.encodeToString("Hello, world".getBytes(), 0) + "\007");
 	}
 
+	public void testOsc52SmallPayloadIsConsumed() {
+		// OSC 52 small payload must be consumed as OSC and must not leak onto the screen.
+		byte[] payload = new byte[6000];
+        Arrays.fill(payload, (byte) 'X');
+		String base64 = java.util.Base64.getEncoder().encodeToString(payload);
+
+		withTerminalSized(10, 5);
+		enterString("\033]52;c;" + base64 + "\007");
+		assertLinesAre("          ", "          ", "          ", "          ", "          ");
+	}
+
+	public void testOsc52LargePayloadIsNotTruncated() {
+		// OSC 52 large payload with length greater the default
+        // `TERMINAL_CONTROL_ARGS__DEFAULT_MAX_LENGTH` (16384) must be collected in full instead of
+        // being truncated and leaked onto the screen.
+		// 35000 bytes should be encoded as ~46000 base64 characters, which should be greater than
+        // the default `16384` limit and less than the `~100KB` overridden limit set for OSC 52.
+		byte[] payload = new byte[Math.min(Math.max(35000, TerminalEmulator.TERMINAL_CONTROL_ARGS__DEFAULT_MAX_LENGTH + 1000), 100 * 1024)];
+        Arrays.fill(payload, (byte) 'X');
+		String base64 = java.util.Base64.getEncoder().encodeToString(payload);
+
+		withTerminalSized(10, 5);
+		enterString("\033]52;c;" + base64 + "\007");
+		// The whole sequence must be consumed as OSC: none of the payload must leak onto the screen.
+		assertLinesAre("          ", "          ", "          ", "          ", "          ");
+	}
+
 	public void testResettingTerminalResetsColor() throws Exception {
 		// "OSC 4; $INDEX; $COLORSPEC BEL" => Change color $INDEX to the color specified by $COLORSPEC.
 		withTerminalSized(4, 4).enterString("\033]4;5;#00FF00\007");
@@ -191,6 +219,33 @@ public class OperatingSystemControlTest extends TerminalTestCase {
 		// e.g. script posted at http://superuser.com/questions/157563/programmatic-access-to-current-xterm-background-color
 		// relies on:
 		assertEnteringStringGivesResponse("\033]10;?\033\\", "\033]10;rgb:abab/cdcd/0000\033\\");
+	}
+
+
+	/** Malformed OSC 104 input must never throw: this path has killed the app before. */
+	public void testMalformedOsc104DoesNotCrash() throws Exception {
+		withTerminalSized(10, 10);
+
+		String[] malformed = {
+			"\033]104;1;\007",     // trailing separator, empty last field
+			"\033]104;;\007",      // empty fields
+			"\033]104;99999\007",  // index past the palette
+			"\033]104;1;abc\007",  // non numeric
+			"\033]104;\007",       // separator and nothing else
+			"\033]1337\007",       // OSC 1337 with no arguments at all
+		};
+
+		for (String sequence : malformed) {
+			try {
+				enterString(sequence);
+			} catch (RuntimeException e) {
+				fail("parser threw " + e.getClass().getName() + " for malformed OSC input");
+			}
+		}
+
+		// The parser must still be in sync afterwards.
+		enterString("\033]0;still-alive\007");
+		assertEquals("still-alive", mTerminal.getTitle());
 	}
 
 }

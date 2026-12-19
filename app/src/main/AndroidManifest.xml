@@ -157,6 +157,20 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Actions of the "allow this app?" notification. Not exported: only our own
+             PendingIntents can reach it, and every action is re-validated against the pending
+             request it was created for. -->
+        <receiver
+            android:name=".storage.StorageAccessActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.termux.storage.ALLOW_ONCE" />
+                <action android:name="com.termux.storage.ALLOW_ALWAYS" />
+                <action android:name="com.termux.storage.DENY" />
+                <action android:name="com.termux.storage.DISMISSED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name=".filepicker.TermuxDocumentsProvider"
             android:authorities="${TERMUX_PACKAGE_NAME}.documents"

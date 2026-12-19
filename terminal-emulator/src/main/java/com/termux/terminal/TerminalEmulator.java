@@ -271,13 +271,13 @@ public final class TerminalEmulator {
     /**
      * The initial capacity for {@link #mTerminalControlArgs}.
      */
-    private static final int TERMINAL_CONTROL_ARGS__INITIAL_CAPACITY = 16;
+    public static final int TERMINAL_CONTROL_ARGS__INITIAL_CAPACITY = 16;
 
     /**
      * The default max length for {@link #mTerminalControlArgs}.
      * Needs to be large enough to contain reasonable OSC 52 pastes, sixel and iterm images data.
      */
-    private static final int TERMINAL_CONTROL_ARGS__DEFAULT_MAX_LENGTH = 16384;
+    public static final int TERMINAL_CONTROL_ARGS__DEFAULT_MAX_LENGTH = 16384;
 
     /**
      * The max length for {@link #mTerminalControlArgs} used by {@link #collectTerminalControlArgs(int)}.
@@ -2678,7 +2678,9 @@ public final class TerminalEmulator {
      */
     void setOscTypeVariables() {
         if (mOscType >= 0) return;
-        if (mTerminalControlArgs.indexOf(":") < 0) return;
+
+        // Wait until `mOscType` is fully received before parsing.
+        if (mTerminalControlArgs.indexOf(";") < 0) return;
 
         int value = -1;
         int argsLength = mTerminalControlArgs.length();
@@ -2703,7 +2705,7 @@ public final class TerminalEmulator {
             switch (mOscType) {
                 case 52:
                     // Android has a `~100KB` limit for sharing/sending `UTF-16` encoded `String`
-                    // with binder tranasactions, including clipboard, otherwise can result in a
+                    // with binder transactions, including clipboard, otherwise can result in a
                     // `TransactionTooLargeException`.
                     // - https://www.reddit.com/r/tasker/comments/prro8t/autoshare_crashed_when_i_pasted_the_file_path/
                     terminalControlArgsMaxLength = (100 * 1024)  +
@@ -2866,19 +2868,28 @@ public final class TerminalEmulator {
                     mSession.onColorsChanged();
                 } else {
                     int lastIndex = 0;
-                    for (int charIndex = 0; ; charIndex++) {
+                    // Iterate up to and including the end index so that a trailing ';' (or a
+                    // parameter without any ';') cannot make the parser read past the end of the
+                    // string: this handler must consume every parameter exactly once and survive
+                    // malformed output, otherwise a short sequence kills the session thread.
+                    for (int charIndex = 0; charIndex <= textParameter.length(); charIndex++) {
                         boolean endOfInput = charIndex == textParameter.length();
                         if (endOfInput || textParameter.charAt(charIndex) == ';') {
-                            try {
-                                int colorToReset = Integer.parseInt(textParameter.substring(lastIndex, charIndex));
-                                mColors.reset(colorToReset);
-                                mSession.onColorsChanged();
-                                if (endOfInput) break;
-                                charIndex++;
-                                lastIndex = charIndex;
-                            } catch (NumberFormatException e) {
-                                // Ignore.
+                            if (charIndex > lastIndex) {
+                                try {
+                                    int colorToReset = Integer.parseInt(textParameter.substring(lastIndex, charIndex));
+                                    // The index is taken from untrusted terminal output: an out of
+                                    // range value would throw from TerminalColors.reset() and kill
+                                    // the session handler thread, so ignore it like OSC 4 does.
+                                    if (colorToReset >= 0 && colorToReset < TextStyle.NUM_INDEXED_COLORS) {
+                                        mColors.reset(colorToReset);
+                                        mSession.onColorsChanged();
+                                    }
+                                } catch (NumberFormatException e) {
+                                    // Ignore an invalid number.
+                                }
                             }
+                            lastIndex = charIndex + 1;
                         }
                     }
                 }
