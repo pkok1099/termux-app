@@ -53,8 +53,7 @@ shared storage reached through `~/storage` symlinks — is gated per app:
   (thumbnail) and one for the receiving app. The process that actually reads the file may be a
   helper process of the app you picked.
 - The gate fails closed: malformed document ids, symlink escapes out of `$HOME`, and unreadable
-  settings all end in denial. The feature requires Android 7.0 (API 24) or newer; below that,
-  access outside `$HOME` stays denied.
+  settings all end in denial.
 
 ### Terminal background image
 
@@ -140,7 +139,7 @@ Only a universal APK is released, which will work on all supported architectures
 
 ### GitHub
 
-Termux application can be obtained on `GitHub` either from [`GitHub Releases`](https://github.com/termux/termux-app/releases) for version `>= 0.118.0` or from [`GitHub Build Action`](https://github.com/termux/termux-app/actions/workflows/debug_build.yml?query=branch%3Amaster+event%3Apush) workflows. **This fork requires Android `9` or higher (`minSdkVersion` = `targetSdkVersion` = `28`) and only ships the `apt-android-7` bootstrap variant.**
+Termux application can be obtained on `GitHub` either from [`GitHub Releases`](https://github.com/termux/termux-app/releases) for version `>= 0.118.0` or from [`GitHub Build Action`](https://github.com/termux/termux-app/actions/workflows/debug_build.yml?query=branch%3Amaster+event%3Apush) workflows. **This fork requires Android `9` or higher (`minSdkVersion` = `targetSdkVersion` = `28`) and only ships the `apt-android-9` bootstrap variant.**
 
 The APKs for `GitHub Releases` will be listed under `Assets` drop-down of a release. These are automatically attached when a new version is released.
 

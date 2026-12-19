@@ -27,7 +27,7 @@ jobs:
       # Single source of truth for the APK name, which app/build.gradle derives from
       # TERMUX_PACKAGE_VARIANT (see the outputFileName logic). Setting it explicitly keeps the
       # validation step in sync with the build instead of hardcoding the variant in two places.
-      TERMUX_PACKAGE_VARIANT: apt-android-7
+      TERMUX_PACKAGE_VARIANT: apt-android-9
     steps:
       - name: Clone repository
         uses: actions/checkout@v6

@@ -98,19 +98,19 @@ public class TermuxBootstrap {
 
 
 
-    /** Is {@link PackageVariant#APT_ANDROID_7} set as {@link #TERMUX_APP_PACKAGE_VARIANT}. */
-    public static boolean isAppPackageVariantAPTAndroid7() {
-        return PackageVariant.APT_ANDROID_7.equals(TERMUX_APP_PACKAGE_VARIANT);
+    /** Is {@link PackageVariant#APT_ANDROID_9} set as {@link #TERMUX_APP_PACKAGE_VARIANT}. */
+    public static boolean isAppPackageVariantAPTAndroid9() {
+        return PackageVariant.APT_ANDROID_9.equals(TERMUX_APP_PACKAGE_VARIANT);
     }
 
-    ///** Is {@link PackageVariant#TAPM_ANDROID_7} set as {@link #TERMUX_APP_PACKAGE_VARIANT}. */
-    //public static boolean isAppPackageVariantTAPMAndroid7() {
-    //    return PackageVariant.TAPM_ANDROID_7.equals(TERMUX_APP_PACKAGE_VARIANT);
+    ///** Is {@link PackageVariant#TAPM_ANDROID_9} set as {@link #TERMUX_APP_PACKAGE_VARIANT}. */
+    //public static boolean isAppPackageVariantTAPMAndroid9() {
+    //    return PackageVariant.TAPM_ANDROID_9.equals(TERMUX_APP_PACKAGE_VARIANT);
     //}
 
-    ///** Is {@link PackageVariant#PACMAN_ANDROID_7} set as {@link #TERMUX_APP_PACKAGE_VARIANT}. */
-    //public static boolean isAppPackageVariantTPACMANAndroid7() {
-    //    return PackageVariant.PACMAN_ANDROID_7.equals(TERMUX_APP_PACKAGE_VARIANT);
+    ///** Is {@link PackageVariant#PACMAN_ANDROID_9} set as {@link #TERMUX_APP_PACKAGE_VARIANT}. */
+    //public static boolean isAppPackageVariantTPACMANAndroid9() {
+    //    return PackageVariant.PACMAN_ANDROID_9.equals(TERMUX_APP_PACKAGE_VARIANT);
     //}
 
 
@@ -171,14 +171,14 @@ public class TermuxBootstrap {
     /** Termux package variant. The substring before first dash "-" must match one of the {@link PackageManager}. */
     public enum PackageVariant {
 
-        /** {@link PackageManager#APT} variant for Android 7+. */
-        APT_ANDROID_7("apt-android-7");
+        /** {@link PackageManager#APT} variant for Android 9+. */
+        APT_ANDROID_9("apt-android-9");
 
-        ///** {@link PackageManager#TAPM} variant for Android 7+. */
-        //TAPM_ANDROID_7("tapm-android-7");
+        ///** {@link PackageManager#TAPM} variant for Android 9+. */
+        //TAPM_ANDROID_9("tapm-android-9");
 
-        ///** {@link PackageManager#PACMAN} variant for Android 7+. */
-        //PACMAN_ANDROID_7("pacman-android-7");
+        ///** {@link PackageManager#PACMAN} variant for Android 9+. */
+        //PACMAN_ANDROID_9("pacman-android-9");
 
         private final String name;
 

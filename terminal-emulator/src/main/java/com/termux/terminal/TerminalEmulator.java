@@ -2905,7 +2905,10 @@ public final class TerminalEmulator {
             case 1337: // iTerm image
                 // - https://iterm2.com/documentation-images.html
                 // - https://iterm2.com/documentation-escape-codes.html
-                String controlCommandPrefix = mTerminalControlArgs.substring(5, Math.min(19, argsLength));
+                // A bare "1337" with no ';' separator has argsLength == 4; substring(5, ...)
+                // would throw and kill the session thread on malformed terminal output.
+                String controlCommandPrefix = argsLength > 5
+                    ? mTerminalControlArgs.substring(5, Math.min(19, argsLength)) : "";
 
                 if (controlCommandPrefix.startsWith("File=") ||
                     controlCommandPrefix.startsWith("MultipartFile=") ||
